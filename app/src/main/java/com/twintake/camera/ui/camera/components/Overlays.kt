@@ -3,118 +3,90 @@ package com.twintake.camera.ui.camera.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.twintake.camera.domain.EisMath
-import com.twintake.camera.ui.theme.GuideWhite
+import com.twintake.camera.ui.theme.CameraBlack
 import com.twintake.camera.ui.theme.LevelGreen
+import com.twintake.camera.ui.theme.RecordRed
 
 /**
- * Viewfinder guides drawn in Compose above the preview — never into the encoder surfaces, so they
- * are never burned into saved files. The viewport math mirrors RenderThread.fitViewport so the
- * framing guides line up with the letterboxed sensor preview.
+ * Guides for ONE preview panel (each panel already shows exactly its output framing).
+ * Drawn in Compose above the SurfaceView — never into encoder surfaces, so guides are
+ * never burned into saved files.
  */
 @Composable
-fun ViewfinderOverlays(
-    sensorW: Int,
-    sensorH: Int,
-    quarterTurns: Int,
-    zoom: Float,
+fun PreviewGuides(
     rollDeg: Float,
     showGrid: Boolean,
     showCrosshair: Boolean,
     showLevel: Boolean,
-    showTracker: Boolean,
-    trackerFraction: Float,
-    landscapeEnabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
-        val aspect = sensorH.toFloat() / sensorW   // upright preview aspect (w/h)
-        val surfaceAspect = size.width / size.height
-        val vpW: Float
-        val vpH: Float
-        val vpX: Float
-        val vpY: Float
-        if (surfaceAspect > aspect) {
-            vpH = size.height; vpW = vpH * aspect; vpX = (size.width - vpW) / 2; vpY = 0f
-        } else {
-            vpW = size.width; vpH = vpW / aspect; vpX = 0f; vpY = (size.height - vpH) / 2
-        }
-        val guideAlpha = (1f - ((zoom - 1f) / 2f)).coerceIn(0f, 1f)
-        val sideways = quarterTurns % 2 == 1
-
-        if (guideAlpha > 0.02f) {
-            // Portrait guide: full height, 9:16 width (swapped when held sideways).
-            val (pw, ph) = if (!sideways) (vpH * 9f / 16f) to vpH else vpW to (vpW * 9f / 16f)
-            val px = vpX + (vpW - pw) / 2
-            val py = vpY + (vpH - ph) / 2
-            drawRect(
-                color = GuideWhite.copy(alpha = 0.45f * guideAlpha),
-                topLeft = Offset(px, py), size = Size(pw, ph),
-                style = Stroke(width = 2f),
-            )
-            if (landscapeEnabled) {
-                val (lw, lh) = if (!sideways) vpW to (vpW * 9f / 16f) else (vpH * 9f / 16f) to vpH
-                val lx = vpX + (vpW - lw) / 2
-                val ly = vpY + (vpH - lh) / 2
-                drawRect(
-                    color = GuideWhite.copy(alpha = 0.30f * guideAlpha),
-                    topLeft = Offset(lx, ly), size = Size(lw, lh),
-                    style = Stroke(width = 2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))),
-                )
-            }
-        }
-
         if (showGrid) {
-            val c = Color.White.copy(alpha = 0.22f)
+            val c = Color.White.copy(alpha = 0.20f)
             for (i in 1..2) {
-                val x = vpX + vpW * i / 3
-                val y = vpY + vpH * i / 3
-                drawLine(c, Offset(x, vpY), Offset(x, vpY + vpH), 1f)
-                drawLine(c, Offset(vpX, y), Offset(vpX + vpW, y), 1f)
+                val x = size.width * i / 3
+                val y = size.height * i / 3
+                drawLine(c, Offset(x, 0f), Offset(x, size.height), 1f)
+                drawLine(c, Offset(0f, y), Offset(size.width, y), 1f)
             }
         }
-
         if (showCrosshair) {
-            val cx = vpX + vpW / 2
-            val cy = vpY + vpH / 2
+            val cx = size.width / 2
+            val cy = size.height / 2
             val c = Color.White.copy(alpha = 0.7f)
             drawLine(c, Offset(cx - 16, cy), Offset(cx + 16, cy), 2f)
             drawLine(c, Offset(cx, cy - 16), Offset(cx, cy + 16), 2f)
         }
-
         if (showLevel) {
-            val cx = vpX + vpW / 2
-            val cy = vpY + vpH / 2
+            val cx = size.width / 2
+            val cy = size.height / 2
             val level = EisMath.isLevel(rollDeg)
             val c = if (level) LevelGreen else Color.White.copy(alpha = 0.75f)
-            val half = vpW * 0.18f
+            val half = size.minDimension * 0.16f
             rotate(degrees = -rollDeg, pivot = Offset(cx, cy)) {
                 drawLine(c, Offset(cx - half, cy), Offset(cx + half, cy), 3f)
                 drawCircle(c, radius = 4f, center = Offset(cx, cy))
             }
         }
+    }
+}
 
-        if (showTracker) {
-            // Matches RenderThread.drawTracker: top-left box, 30% of preview width.
-            val bw = vpW * 0.30f
-            val bh = bw * sensorH / sensorW
-            val bx = vpX + 12f
-            val by = vpY + 12f
-            drawRect(Color.White.copy(alpha = 0.6f), Offset(bx, by), Size(bw, bh), style = Stroke(2f))
-            val frac = trackerFraction.coerceIn(0.02f, 1f)
-            val iw = bw * frac
-            val ih = bh * frac
-            drawRect(
-                color = com.twintake.camera.ui.theme.WarnAmber,
-                topLeft = Offset(bx + (bw - iw) / 2, by + (bh - ih) / 2),
-                size = Size(iw, ih), style = Stroke(2f),
-            )
+/**
+ * Rounded-corner frame for a SurfaceView panel. SurfaceView punches a hole in the window, so
+ * Compose clip() cannot round its corners; instead we paint the four corner slivers with the
+ * screen background and stroke a hairline border. Recording turns the border red.
+ */
+@Composable
+fun PreviewFrame(
+    recording: Boolean,
+    corner: Dp = 18.dp,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val r = corner.toPx()
+        val path = Path().apply {
+            fillType = PathFillType.EvenOdd
+            addRect(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height))
+            addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(r, r)))
         }
+        drawPath(path, CameraBlack)
+        drawRoundRect(
+            color = if (recording) RecordRed else Color.White.copy(alpha = 0.14f),
+            size = Size(size.width, size.height),
+            cornerRadius = CornerRadius(r, r),
+            style = Stroke(width = if (recording) 3f else 1.5f),
+        )
     }
 }

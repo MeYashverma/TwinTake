@@ -29,6 +29,8 @@ data class AppSettings(
     val overlayLevel: Boolean = true,
     val horizonLock: Boolean = true,
     val zoomLock: Boolean = false,
+    /** Extra clockwise rotation applied to preview + recordings (device calibration). 0 = auto. */
+    val rotationOffset: Int = 0,
     val timelapseSpeed: Int = 30,
     val countdownSeconds: Int = 0,
     val theme: String = "system",
@@ -60,6 +62,7 @@ class SettingsRepository(private val context: Context) {
         val level = booleanPreferencesKey("level")
         val horizon = booleanPreferencesKey("horizon")
         val zoomLock = booleanPreferencesKey("zoom_lock")
+        val rotationOffset = intPreferencesKey("rotation_offset")
         val timelapse = intPreferencesKey("timelapse")
         val countdown = intPreferencesKey("countdown")
         val theme = stringPreferencesKey("theme")
@@ -98,6 +101,7 @@ class SettingsRepository(private val context: Context) {
             p[Keys.level] = next.overlayLevel
             p[Keys.horizon] = next.horizonLock
             p[Keys.zoomLock] = next.zoomLock
+            p[Keys.rotationOffset] = next.rotationOffset
             p[Keys.timelapse] = next.timelapseSpeed
             p[Keys.countdown] = next.countdownSeconds
             p[Keys.theme] = next.theme
@@ -132,6 +136,7 @@ class SettingsRepository(private val context: Context) {
             overlayLevel = p[Keys.level] ?: true,
             horizonLock = p[Keys.horizon] ?: true,
             zoomLock = p[Keys.zoomLock] ?: false,
+            rotationOffset = p[Keys.rotationOffset] ?: 0,
             timelapseSpeed = p[Keys.timelapse] ?: 30,
             countdownSeconds = p[Keys.countdown] ?: 0,
             theme = p[Keys.theme] ?: "system",
@@ -139,7 +144,11 @@ class SettingsRepository(private val context: Context) {
             teleprompterSpeed = p[Keys.prompterSpeed] ?: 1f,
             currentProject = p[Keys.project] ?: "My Project",
             portraitRes = runCatching { Resolution.valueOf(p[Keys.portraitRes] ?: "HD") }.getOrDefault(Resolution.HD),
-            landscapeRes = p[Keys.landscapeRes]?.let { if (it == "OFF") null else runCatching { Resolution.valueOf(it) }.getOrNull() } ?: Resolution.HD,
+            landscapeRes = when (val raw = p[Keys.landscapeRes]) {
+                null -> Resolution.HD                    // key absent: first-run default
+                "OFF" -> null                            // user disabled the landscape file
+                else -> runCatching { Resolution.valueOf(raw) }.getOrDefault(Resolution.HD)
+            },
             fps = p[Keys.fps] ?: 30,
             lensMode = runCatching { LensMode.valueOf(p[Keys.lensMode] ?: "SINGLE") }.getOrDefault(LensMode.SINGLE),
             facingFront = p[Keys.facingFront] ?: false,

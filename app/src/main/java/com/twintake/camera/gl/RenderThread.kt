@@ -15,9 +15,12 @@ interface FrameClock {
 
 /**
  * The single GL thread. Owns the EGL context, the camera SurfaceTexture(s), and all output
- * window surfaces. Camera frames arrive via onFrameAvailable and are drawn to the portrait
- * encoder, the landscape encoder, and the preview — each with its own crop/warp. Encoder drain
- * happens on separate threads (record package); this thread only produces frames.
+ * window surfaces. Each camera frame is drawn to:
+ *  - the portrait encoder + landscape encoder (gated by the recorder clock), and
+ *  - two live previews (previewA = portrait/back, previewB = landscape/front) so the user sees
+ *    exactly what each file will contain (ContentCam-style dual viewfinder).
+ * In Front/Back mode the two encoders carry the back and front cameras as separate files.
+ * Encoder drain happens on separate threads; this thread only produces frames.
  */
 class RenderThread {
 
@@ -38,7 +41,8 @@ class RenderThread {
     private var frontSurface: Surface? = null
     private val frontMat = FloatArray(16)
 
-    private var preview: WindowSurface? = null
+    private var previewA: WindowSurface? = null
+    private var previewB: WindowSurface? = null
     private var portrait: WindowSurface? = null
     private var landscape: WindowSurface? = null
 
@@ -46,7 +50,8 @@ class RenderThread {
     @Volatile var clock: FrameClock? = null
     @Volatile private var streamW = 1920
     @Volatile private var streamH = 1440
-    @Volatile private var pendingPreview: Surface? = null
+    @Volatile private var pendingA: Surface? = null
+    @Volatile private var pendingB: Surface? = null
 
     var onError: ((String) -> Unit)? = null
 
@@ -63,7 +68,8 @@ class RenderThread {
                     setOnFrameAvailableListener({ handler.post { drawFrame() } }, handler)
                 }
                 backSurface = Surface(backSt)
-                pendingPreview?.let { preview = WindowSurface(core!!, it) }
+                pendingA?.let { previewA = WindowSurface(core!!, it) }
+                pendingB?.let { previewB = WindowSurface(core!!, it) }
             } catch (e: Exception) {
                 onError?.invoke("GL init failed: ${e.message}")
             } finally {
@@ -72,7 +78,6 @@ class RenderThread {
         }
     }
 
-    /** Blocks until the GL context + camera input surface exist. */
     fun awaitInputSurface(): Surface {
         ready.await()
         return backSurface ?: throw IllegalStateException("GL init failed")
@@ -105,25 +110,22 @@ class RenderThread {
     }
 
     fun releaseFront() {
-        if (::handler.isInitialized) handler.post {
-            frontSt?.setOnFrameAvailableListener(null)
-            frontSt?.release()
-            frontSurface?.release()
-            frontSt = null; frontSurface = null
-            if (frontTex != 0) GLES20.glDeleteTextures(1, intArrayOf(frontTex), 0)
-            frontTex = 0
-        }
+        if (::handler.isInitialized) handler.post { releaseFrontInternal() }
     }
 
-    fun setPreviewSurface(surface: Surface?) {
-        if (!::handler.isInitialized) { pendingPreview = surface; return }
+    /** Attach the two live preview surfaces (A = portrait/back, B = landscape/front). */
+    fun setPreviewSurfaces(a: Surface?, b: Surface?) {
+        if (!::handler.isInitialized) { pendingA = a; pendingB = b; return }
         handler.post {
-            preview?.release(); preview = null
-            if (surface != null) preview = WindowSurface(core!!, surface)
+            previewA?.release(); previewA = null
+            previewB?.release(); previewB = null
+            if (a != null) previewA = WindowSurface(core!!, a)
+            if (b != null) previewB = WindowSurface(core!!, b)
         }
     }
 
     fun setEncoderSurfaces(portraitSurface: Surface?, landscapeSurface: Surface?) {
+        if (!::handler.isInitialized) return
         handler.post {
             portrait?.release(); portrait = null
             landscape?.release(); landscape = null
@@ -133,7 +135,6 @@ class RenderThread {
     }
 
     private fun drawFrame() {
-        val c = core ?: return
         val prog = program ?: return
         val st = backSt ?: return
         try {
@@ -141,91 +142,70 @@ class RenderThread {
             st.getTransformMatrix(backMat)
             val ts = st.timestamp
             val p = params
-            if (p.frontActive) {
+            val frontReady = p.frontBackMode && frontSt != null
+            if (frontReady) {
                 frontSt?.let { it.updateTexImage(); it.getTransformMatrix(frontMat) }
             }
 
             val pts = clock?.pts(ts)
             if (pts != null) {
-                portrait?.let { drawTarget(it, prog, p.portraitCrop, p.rotationPortrait, p, pts) }
-                if (p.landscapeEnabled) {
-                    landscape?.let { drawTarget(it, prog, p.landscapeCrop, p.rotationLandscape, p, pts) }
+                portrait?.let { drawBack(it, prog, p.portraitCrop, p.rotationPortrait, p, pts, tracker = false) }
+                if (frontReady) {
+                    landscape?.let { drawFront(it, prog, p, pts) }
+                } else if (p.landscapeEnabled) {
+                    landscape?.let { drawBack(it, prog, p.landscapeCrop, p.rotationLandscape, p, pts, tracker = false) }
                 }
             }
-            preview?.let { drawPreview(it, prog, p, ts) }
+            // Live previews (always, independent of recording).
+            previewA?.let { drawBack(it, prog, p.portraitCrop, p.rotationPortrait, p, ts, tracker = p.trackerActive) }
+            if (frontReady) {
+                previewB?.let { drawFront(it, prog, p, ts) }
+            } else if (p.landscapeEnabled) {
+                previewB?.let { drawBack(it, prog, p.landscapeCrop, p.rotationLandscape, p, ts, tracker = false) }
+            }
         } catch (e: Exception) {
             onError?.invoke("Render error: ${e.message}")
         }
     }
 
-    private fun drawTarget(win: WindowSurface, prog: FrameProgram, crop: CropGeometry.Rect,
-                           rotation: Int, p: RenderParams, pts: Long) {
+    /** Draw a back-camera crop filling the surface (the surface is shaped to the output aspect). */
+    private fun drawBack(win: WindowSurface, prog: FrameProgram, crop: CropGeometry.Rect,
+                         rotation: Int, p: RenderParams, pts: Long, tracker: Boolean) {
         win.makeCurrent()
         GLES20.glViewport(0, 0, win.width, win.height)
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        GLES20.glClearColor(0f, 0f, 0f, 1f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         val tex = TexTransform.build(backMat, crop, rotation, p.glScale, p.eisDx, p.eisDy, p.rollDeg, p.mirror)
         prog.draw(backTex, tex, 1f / p.sensorW, 1f / p.sensorH, p.sharpen, p.blur, false, 0f)
-        if (p.frontActive && frontSt != null) drawFrontPip(prog, win.width, win.height, p)
+        if (tracker) drawTracker(prog, win, p)
         win.swap(pts)
     }
 
-    private fun drawPreview(win: WindowSurface, prog: FrameProgram, p: RenderParams, ts: Long) {
+    /** Draw the front camera filling the surface (Front/Back second file/preview). */
+    private fun drawFront(win: WindowSurface, prog: FrameProgram, p: RenderParams, pts: Long) {
         win.makeCurrent()
         GLES20.glViewport(0, 0, win.width, win.height)
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-        // Fit the rotated sensor (aspect sensorH:sensorW when upright) into the surface.
-        val vp = fitViewport(win.width, win.height, p.sensorH.toFloat() / p.sensorW.toFloat())
-        GLES20.glViewport(vp[0], vp[1], vp[2], vp[3])
-        val tex = TexTransform.build(backMat, TexTransform.FULL, p.rotationPreview, p.glScale, p.eisDx, p.eisDy, p.rollDeg, p.mirror)
-        prog.draw(backTex, tex, 1f / p.sensorW, 1f / p.sensorH, p.sharpen, p.blur, false, 0f)
-        if (p.trackerActive) drawTracker(prog, vp, p)
-        if (p.frontActive && frontSt != null) drawFrontPip(prog, win.width, win.height, p)
-        win.swap(ts)
-    }
-
-    private fun drawFrontPip(prog: FrameProgram, w: Int, h: Int, p: RenderParams) {
-        val rect = pipRect(w, h, p.pipCorner, 0.28f)
-        GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
-        GLES20.glScissor(rect[0], rect[1], rect[2], rect[3])
-        GLES20.glViewport(rect[0], rect[1], rect[2], rect[3])
         val tex = TexTransform.build(frontMat, TexTransform.FULL, p.frontRotation, 1f, 0f, 0f, 0f, p.frontMirror)
-        prog.draw(frontTex, tex, 1f / 1280f, 1f / 720f, 0f, 0f, true, 0.08f)
-        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        prog.draw(frontTex, tex, 1f / 1280f, 1f / 720f, 0f, 0f, false, 0f)
+        win.swap(pts)
     }
 
-    private fun drawTracker(prog: FrameProgram, previewVp: IntArray, p: RenderParams) {
-        // Wide-angle context box in the top-left of the preview viewport (preview only).
-        val bw = (previewVp[2] * 0.30f).toInt()
-        val bh = (bw * p.sensorH / p.sensorW)
-        val x = previewVp[0] + 12
-        val y = previewVp[1] + previewVp[3] - bh - 12
+    /** Wide-angle context inset (preview only) shown past the zoom threshold, top-left. */
+    private fun drawTracker(prog: FrameProgram, win: WindowSurface, p: RenderParams) {
+        val bw = (win.width * 0.32f).toInt()
+        val bh = (bw * 16 / 9)
+        val x = 12
+        val y = win.height - bh - 12
         GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
         GLES20.glScissor(x, y, bw, bh)
         GLES20.glViewport(x, y, bw, bh)
-        val tex = TexTransform.build(backMat, TexTransform.FULL, p.rotationPreview, 1f, 0f, 0f, 0f, p.mirror)
+        val tex = TexTransform.build(backMat, p.portraitCrop, p.rotationPortrait, 1f, 0f, 0f, 0f, p.mirror)
         prog.draw(backTex, tex, 1f / p.sensorW, 1f / p.sensorH, 0f, 0f, false, 0f)
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
-    }
-
-    private fun fitViewport(w: Int, h: Int, aspect: Float): IntArray {
-        val surfaceAspect = w.toFloat() / h
-        return if (surfaceAspect > aspect) {
-            val vw = (h * aspect).toInt()
-            intArrayOf((w - vw) / 2, 0, vw, h)
-        } else {
-            val vh = (w / aspect).toInt()
-            intArrayOf(0, (h - vh) / 2, w, vh)
-        }
-    }
-
-    private fun pipRect(w: Int, h: Int, corner: Int, fraction: Float): IntArray {
-        val pw = (w * fraction).toInt()
-        val ph = (pw * 16 / 9)   // front PiP is vertical 9:16
-        val m = (w * 0.03f).toInt()
-        val x = if (corner == 0 || corner == 2) m else w - pw - m
-        val y = if (corner == 0 || corner == 1) h - ph - m else m
-        return intArrayOf(x, y, pw, ph)
     }
 
     fun release() {
@@ -233,7 +213,7 @@ class RenderThread {
         val latch = CountDownLatch(1)
         handler.post {
             try {
-                preview?.release(); portrait?.release(); landscape?.release()
+                previewA?.release(); previewB?.release(); portrait?.release(); landscape?.release()
                 backSt?.setOnFrameAvailableListener(null)
                 backSt?.release(); backSurface?.release()
                 releaseFrontInternal()

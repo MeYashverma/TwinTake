@@ -13,7 +13,7 @@ import com.twintake.camera.record.RecorderState
 /** A playable reference to a recorded file (MediaStore uri or app-private path). */
 data class MediaRef(val uri: String?, val path: String?)
 
-data class ReviewPayload(val portrait: MediaRef, val landscape: MediaRef?, val project: String)
+data class ReviewPayload(val portrait: MediaRef, val landscape: MediaRef?, val project: String, val frontBack: Boolean = false)
 
 data class CameraUiState(
     val settings: AppSettings = AppSettings(),
@@ -31,7 +31,6 @@ data class CameraUiState(
     val zoomRange: ZoomRange = ZoomRange(1f, 100f),
     val zoomPresets: List<Float> = listOf(1f, 2f, 5f, 10f, 30f, 100f),
     val showPipTracker: Boolean = false,
-    val pipCorner: Int = 1,
     val manual: ManualState = ManualState(),
     val manualSensorSupported: Boolean = true,
     val manualWbSupported: Boolean = true,

@@ -64,6 +64,13 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
             SwitchRow("Crosshair (+)", settings.overlayCrosshair) { v -> viewModel.update { it.copy(overlayCrosshair = v) } }
             SwitchRow("Level line", settings.overlayLevel) { v -> viewModel.update { it.copy(overlayLevel = v) } }
 
+            Section("Preview & video rotation")
+            SelectorRow(listOf(0, 90, 180, 270), settings.rotationOffset, { if (it == 0) "Auto" else "+${it}°" }) { v -> viewModel.update { it.copy(rotationOffset = v) } }
+            Text(
+                "If the viewfinder or saved videos look sideways on your phone, pick the offset that makes them upright. Applies to both preview and recordings.",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
             Section("Timelapse speed")
             SelectorRow(listOf(10, 30, 60, 120, 300), settings.timelapseSpeed, { "${it}x" }) { v -> viewModel.update { it.copy(timelapseSpeed = v) } }
 

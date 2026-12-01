@@ -58,13 +58,23 @@ fun ReviewScreen(viewModel: ReviewViewModel, payload: ReviewPayload, onDone: () 
                 HudIconButton(Icons.Filled.Close, "Done", onDone)
             }
             Text(
-                if (state.hasLandscape) "Portrait and landscape, side by side." else "Portrait take.",
+                when {
+                    payload.frontBack -> "Back and front, side by side."
+                    state.hasLandscape -> "Portrait and landscape, side by side."
+                    else -> "Portrait take."
+                },
                 style = MaterialTheme.typography.bodyMedium, color = Muted,
             )
             Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                SurfacePane(Modifier.weight(1f).aspectRatio(9f / 16f)) { viewModel.attachPortraitSurface(it) }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(if (payload.frontBack) "Back" else "Portrait", style = MaterialTheme.typography.labelMedium, color = Muted)
+                    SurfacePane(Modifier.fillMaxWidth().aspectRatio(9f / 16f)) { viewModel.attachPortraitSurface(it) }
+                }
                 if (state.hasLandscape) {
-                    SurfacePane(Modifier.weight(1f).aspectRatio(16f / 9f)) { viewModel.attachLandscapeSurface(it) }
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(if (payload.frontBack) "Front" else "Landscape", style = MaterialTheme.typography.labelMedium, color = Muted)
+                        SurfacePane(Modifier.fillMaxWidth().aspectRatio(if (payload.frontBack) 9f / 16f else 16f / 9f)) { viewModel.attachLandscapeSurface(it) }
+                    }
                 }
             }
             // Synced scrubber.

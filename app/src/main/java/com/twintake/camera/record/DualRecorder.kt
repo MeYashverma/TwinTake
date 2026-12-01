@@ -30,6 +30,7 @@ class DualRecorder(
     private val portraitTarget: OutputTarget,
     private val landscapeTarget: OutputTarget?,
     private val timelapseSpeed: Int = 1,   // 1 = realtime; >1 = timelapse factor, audio off
+    private val frontBack: Boolean = false, // true: second file is the front camera (also 9:16)
 ) : FrameClock {
 
     private val audioEnabled = timelapseSpeed <= 1
@@ -67,7 +68,8 @@ class DualRecorder(
 
             if (landscapeRes != null && landscapeTarget != null) {
                 landscapeMuxer = Muxer(createMuxer(landscapeTarget), tracks)
-                val (lw, lh) = sizeFor(landscapeRes, portrait = false)
+                // Front/Back: the second file is the front camera, framed 9:16 like the first.
+                val (lw, lh) = sizeFor(landscapeRes, portrait = frontBack)
                 landscapeEncoder = VideoEncoder(mime, lw, lh, Bitrates.videoBps(landscapeRes, fps, hevc), fps, landscapeMuxer!!)
                     .also { it.onError = { onError?.invoke(it) }; it.startDrain() }
             }

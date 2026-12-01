@@ -142,8 +142,17 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         }.also { if (it.canDetectOrientation()) it.enable() }
     }
 
-    fun attachPreview(surface: android.view.Surface?) {
-        render.setPreviewSurface(surface)
+    private var previewASurface: android.view.Surface? = null
+    private var previewBSurface: android.view.Surface? = null
+
+    fun attachPreviewA(surface: android.view.Surface?) {
+        previewASurface = surface
+        render.setPreviewSurfaces(previewASurface, previewBSurface)
+    }
+
+    fun attachPreviewB(surface: android.view.Surface?) {
+        previewBSurface = surface
+        render.setPreviewSurfaces(previewASurface, previewBSurface)
     }
 
     fun setPermission(granted: Boolean) {
@@ -211,7 +220,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     fun setZoomTarget(z: Float) { targetZoom = _state.value.zoomRange.clamp(z) }
     fun zoomPreset(z: Float) = setZoomTarget(z)
     fun pinchZoom(factor: Float) = setZoomTarget(targetZoom * factor)
-    fun cyclePipCorner() = _state.update { it.copy(pipCorner = (it.pipCorner + 1) % 4) }
+
 
     // ---- Manual controls ----
 
@@ -250,6 +259,28 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleTimelapse() = _state.update { it.copy(timelapseMode = !it.timelapseMode) }
 
     fun tapFocus(nx: Float, ny: Float) { if (::engine.isInitialized) engine.tapFocus(nx, ny) }
+
+    /**
+     * Map a tap on an upright preview panel (normalized panel coords) back to sensor coordinates,
+     * undoing the output rotation and the panel's crop, then focus/meter there.
+     */
+    fun tapFocusPreview(nx: Float, ny: Float, portrait: Boolean) {
+        val s = _state.value
+        val crop = if (portrait) CropGeometry.portraitCrop(s.sensorW, s.sensorH, s.quarterTurns)
+        else CropGeometry.landscapeCrop(s.sensorW, s.sensorH, s.quarterTurns)
+        val primaryFront = s.facingFront && s.lensMode != LensMode.FRONT_BACK
+        val sensorOrientation = (if (primaryFront) caps?.front?.sensorOrientation else caps?.back?.sensorOrientation) ?: 90
+        val rot = (CropGeometry.outputRotation(sensorOrientation, primaryFront, s.quarterTurns) + s.settings.rotationOffset) % 360
+        // Inverse of the clockwise sensor->output rotation.
+        val sx: Float; val sy: Float
+        when (rot) {
+            90 -> { sx = ny; sy = 1f - nx }
+            180 -> { sx = 1f - nx; sy = 1f - ny }
+            270 -> { sx = 1f - ny; sy = nx }
+            else -> { sx = nx; sy = ny }
+        }
+        tapFocus(crop.left + sx * crop.width, crop.top + sy * crop.height)
+    }
     fun toggleAeAfLock() {
         val locked = !_state.value.aeAfLock
         _state.update { it.copy(aeAfLock = locked) }
@@ -317,12 +348,14 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 val rec = DualRecorder(
                     resolved.portrait, resolved.landscape, resolved.fps, caps?.supportsHevc ?: false,
                     pHandle.target, lHandle?.target, speed,
+                    frontBack = resolved.lensMode == LensMode.FRONT_BACK,
                 )
                 rec.onLevel = { level -> _state.update { it.copy(audioLevel = level) } }
                 rec.onError = { msg -> _state.update { it.copy(cameraError = msg) } }
                 recorder = rec
-                render.setEncoderSurfaces(rec.portraitSurface, rec.landscapeSurface)
+                // start() creates the encoders + their input surfaces; only then are they non-null.
                 rec.start()
+                render.setEncoderSurfaces(rec.portraitSurface, rec.landscapeSurface)
                 render.clock = rec
                 _state.update { it.copy(recorderState = RecorderState.RECORDING, elapsedSeconds = 0, formatDrawerOpen = false, manualDrawerOpen = false) }
                 // Stash handles for finalize.
@@ -361,6 +394,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             portrait = MediaRef(portrait.uri?.toString(), portrait.path),
             landscape = landscape?.let { MediaRef(it.uri?.toString(), it.path) },
             project = _state.value.project,
+            frontBack = _state.value.lensMode == LensMode.FRONT_BACK,
         )
         lastFinishedHandles = null
         _state.update {
@@ -403,7 +437,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 displayZoom += (targetZoom - displayZoom) * 0.25f
                 if (kotlin.math.abs(displayZoom - targetZoom) < 0.01f) displayZoom = targetZoom
                 val c = caps
-                val lens = if (s.facingFront) c?.front else c?.back
+                val frontBack = s.lensMode == LensMode.FRONT_BACK
+                val primaryFront = s.facingFront && !frontBack
+                val lens = if (primaryFront) c?.front else c?.back
                 val hwMin = lens?.zoomMin ?: 1f
                 val hwMax = lens?.zoomMax ?: 1f
                 val split = ZoomModel.split(displayZoom, hwMin, hwMax)
@@ -415,25 +451,24 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 gyro.totalZoom = displayZoom
                 val turns = s.quarterTurns
                 val sensorOrientation = lens?.sensorOrientation ?: 90
-                val rot = CropGeometry.outputRotation(sensorOrientation, s.facingFront, turns)
-                val frontRot = CropGeometry.outputRotation(c?.front?.sensorOrientation ?: 270, true, turns)
+                val offset = s.settings.rotationOffset
+                val rot = (CropGeometry.outputRotation(sensorOrientation, primaryFront, turns) + offset) % 360
+                val frontRot = (CropGeometry.outputRotation(c?.front?.sensorOrientation ?: 270, true, turns) + offset) % 360
                 render.params = RenderParams(
                     sensorW = streamW, sensorH = streamH,
                     portraitCrop = CropGeometry.portraitCrop(streamW, streamH, turns),
                     landscapeCrop = CropGeometry.landscapeCrop(streamW, streamH, turns),
-                    rotationPortrait = rot, rotationLandscape = rot, rotationPreview = rot,
+                    rotationPortrait = rot, rotationLandscape = rot,
                     glScale = split.glCropScale,
                     eisDx = warp.dx, eisDy = warp.dy, rollDeg = warp.rollDeg,
-                    mirror = s.facingFront && s.settings.mirrorFront,
+                    mirror = primaryFront && s.settings.mirrorFront,
                     blur = s.manual.blur,
                     sharpen = ZoomModel.sharpenStrength(displayZoom),
                     landscapeEnabled = s.resolved.dualFile,
-                    frontActive = s.lensMode == LensMode.FRONT_BACK,
+                    frontBackMode = frontBack,
                     frontMirror = s.settings.mirrorFront,
                     frontRotation = frontRot,
-                    pipCorner = s.pipCorner,
-                    trackerActive = ZoomModel.showPipTracker(displayZoom),
-                    trackerZoomFraction = 1f / displayZoom.coerceAtLeast(1f),
+                    trackerActive = ZoomModel.showPipTracker(displayZoom) && !frontBack,
                 )
                 _state.update {
                     it.copy(

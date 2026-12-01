@@ -57,7 +57,9 @@ object FormatSelection {
                     notes += "Front/Back records in HD — 4K is only available in Single Lens."
                 }
                 portrait = Resolution.HD
-                if (landscape != null) landscape = Resolution.HD
+                // Front/Back always records both cameras as two 9:16 files, even if the
+                // landscape output was switched off in Single Lens mode.
+                landscape = Resolution.HD
                 if (fps > caps.concurrentMaxFps) {
                     fps = caps.concurrentMaxFps
                     notes += "Front/Back is limited to ${caps.concurrentMaxFps}fps on this phone."

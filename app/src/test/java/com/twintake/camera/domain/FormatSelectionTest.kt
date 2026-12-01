@@ -74,6 +74,17 @@ class FormatSelectionTest {
     }
 
     @Test
+    fun concurrentAlwaysRecordsBothEvenIfLandscapeOff() {
+        val r = FormatSelection.resolve(
+            FormatRequest(landscape = null, lensMode = LensMode.FRONT_BACK), fullCaps,
+        )
+        assertEquals(LensMode.FRONT_BACK, r.lensMode)
+        assertEquals(Resolution.HD, r.portrait)
+        assertEquals(Resolution.HD, r.landscape)
+        assertTrue(r.dualFile)
+    }
+
+    @Test
     fun concurrentUnsupportedFallsBackToSingle() {
         val caps = fullCaps.copy(concurrentFrontBack = false)
         val r = FormatSelection.resolve(FormatRequest(lensMode = LensMode.FRONT_BACK), caps)
