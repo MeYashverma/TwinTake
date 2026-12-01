@@ -33,22 +33,25 @@ class AudioCapture(
     private var thread: Thread? = null
     var onError: ((String) -> Unit)? = null
 
+    /** Returns true if capture started; false means record video-only (muxer must not wait for audio). */
     @SuppressLint("MissingPermission")
-    fun start() {
+    fun start(): Boolean {
         val channelMask = AudioFormat.CHANNEL_IN_STEREO
         var minBuf = AudioRecord.getMinBufferSize(sampleRate, channelMask, AudioFormat.ENCODING_PCM_16BIT)
         if (minBuf <= 0) {
             channelCount = 1
             minBuf = AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         }
-        if (minBuf <= 0) { onError?.invoke("No usable audio input"); return }
+        if (minBuf <= 0) { onError?.invoke("No usable audio input — recording without sound"); return false }
         val mask = if (channelCount == 2) channelMask else AudioFormat.CHANNEL_IN_MONO
         val bufferSize = minBuf * 2
-        record = AudioRecord(MediaRecorder.AudioSource.CAMCORDER, sampleRate, mask, AudioFormat.ENCODING_PCM_16BIT, bufferSize)
+        record = try {
+            AudioRecord(MediaRecorder.AudioSource.CAMCORDER, sampleRate, mask, AudioFormat.ENCODING_PCM_16BIT, bufferSize)
+        } catch (e: Exception) { null }
         if (record?.state != AudioRecord.STATE_INITIALIZED) {
-            onError?.invoke("Microphone unavailable")
+            onError?.invoke("Microphone unavailable — recording without sound")
             record?.release(); record = null
-            return
+            return false
         }
 
         val mime = "audio/mp4a-latm"
@@ -58,11 +61,20 @@ class AudioCapture(
             setInteger(MediaFormat.KEY_BIT_RATE, 192_000)
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, bufferSize)
         }
-        codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        codec.start()
-        record?.startRecording()
-        running = true
-        thread = Thread({ loop(bufferSize) }, "TwinTake-Audio").apply { start() }
+        return try {
+            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            codec.start()
+            record?.startRecording()
+            running = true
+            thread = Thread({ loop(bufferSize) }, "TwinTake-Audio").apply { start() }
+            true
+        } catch (e: Exception) {
+            onError?.invoke("Audio encoder failed — recording without sound")
+            runCatching { codec.release() }
+            runCatching { record?.release() }
+            record = null
+            false
+        }
     }
 
     private fun loop(bufferSize: Int) {

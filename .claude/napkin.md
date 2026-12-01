@@ -13,8 +13,11 @@
    compile framework code against `/tmp/androidjar/android-35.jar`; run full build+tests on CI
    (`gh run watch`) and iterate on failures. Never claim a local APK build.
 2. **[2026-12-01] Compose code cannot compile locally** (androidx artifacts unreachable).
-   Do instead: keep Compose UI thin, push logic into `domain/` (pure, locally testable), and let
-   CI compile the UI. Check CI logs with `gh run view --log-failed`.
+   Do instead: keep Compose UI thin, push logic into `domain/` (pure, locally testable), let CI
+   compile the UI. **CI logs/artifacts are on blocked hosts** (`gh run view --log-failed` and
+   `gh run download` both EOF). Read errors via check-run ANNOTATIONS instead: the workflow emits
+   `::error`/`::notice` lines; fetch with `gh api repos/MeYashverma/TwinTake/check-runs/<jobId>/annotations`
+   (jobId == check_run id from `.../actions/runs/<runId>/jobs`). Helper: `/tmp/harness/ci_errors.sh <runId>`.
 3. **[2026-12-01] Toolchain jars live in /tmp (not persisted).**
    Do instead: if missing after sandbox reset, re-fetch: `pip download jdk4py kotlin-jupyter-kernel
    --no-deps`, `gh api repos/Reginer/aosp-android-jar/contents/android-35/android.jar -H 'Accept:

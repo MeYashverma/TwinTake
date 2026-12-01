@@ -74,8 +74,14 @@ class DualRecorder(
 
             if (audioEnabled) {
                 val muxers = listOfNotNull(portraitMuxer, landscapeMuxer)
-                audio = AudioCapture(muxers, ::audioPtsUs) { onLevel?.invoke(it) }
-                    .also { it.onError = { onError?.invoke(it) }; it.start() }
+                val capture = AudioCapture(muxers, ::audioPtsUs) { onLevel?.invoke(it) }
+                capture.onError = { onError?.invoke(it) }
+                if (capture.start()) {
+                    audio = capture
+                } else {
+                    // Mic unavailable: don't leave muxers waiting for an audio track that never comes.
+                    muxers.forEach { it.setExpectedTracks(1) }
+                }
             }
             state = RecorderState.RECORDING
         } catch (e: Exception) {

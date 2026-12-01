@@ -10,7 +10,7 @@ import java.nio.ByteBuffer
  * added (video format arrives asynchronously from the encoder; audio from the AAC encoder).
  * Video drain threads and the audio thread all write here concurrently.
  */
-class Muxer(muxer: MediaMuxer, private val expectedTracks: Int) {
+class Muxer(muxer: MediaMuxer, private var expectedTracks: Int) {
 
     private val muxer = muxer
     private val lock = Any()
@@ -39,6 +39,17 @@ class Muxer(muxer: MediaMuxer, private val expectedTracks: Int) {
             }
         }
         index
+    }
+
+    /** Drop the audio expectation (mic failed) so the muxer can start with video alone. */
+    fun setExpectedTracks(n: Int) {
+        synchronized(lock) {
+            if (stopped || failed) return
+            expectedTracks = n
+            if (addedTracks >= expectedTracks && !started) {
+                try { muxer.start(); started = true } catch (e: Exception) { failed = true }
+            }
+        }
     }
 
     fun writeSample(track: Int, buffer: ByteBuffer, info: MediaCodec.BufferInfo) {
