@@ -23,6 +23,29 @@
    --no-deps`, `gh api repos/Reginer/aosp-android-jar/contents/android-35/android.jar -H 'Accept:
    application/vnd.github.raw'`. Setup takes ~1 min.
 
+## On-Device Fixes & Viewfinder (2026-12-01 iteration)
+1. **[2026-12-01] SAVE BUG ROOT CAUSE: encoder input surfaces were attached BEFORE
+   `DualRecorder.start()` created the encoders → surfaces null → GL never drew to encoders →
+   muxers never started → empty/missing files.** Do instead: in `CameraViewModel.startRecording`,
+   call `rec.start()` FIRST, then `render.setEncoderSurfaces(rec.portraitSurface, rec.landscapeSurface)`,
+   then `render.clock = rec`. `VideoEncoder.inputSurface` is created synchronously in `init`.
+2. **[2026-12-01] Rotation math is CORRECT for standard Camera2** (rear sensorOrientation 90 →
+   TexTransform 90° clockwise → upright; verified by hand + ST-flip composition). On-device 90°
+   offset = device-specific HAL pre-rotation. Do instead: use the user calibration
+   `AppSettings.rotationOffset` (Settings → Preview & video rotation: Auto/+90/+180/+270), applied
+   in the ticker to BOTH preview and recordings. Don't "fix" TexTransform sign blindly.
+3. **[2026-12-01] Viewfinder = two live previews showing exact output framing (ContentCam-style),
+   NOT full-sensor-with-guides.** `RenderThread.setPreviewSurfaces(a,b)`: A=portrait/back,
+   B=landscape/front. Single Lens stacks 9:16 over 16:9; Front/Back = side-by-side Back|Front.
+   SurfaceView can't be Compose-clipped → `PreviewFrame` paints CameraBlack corner slivers +
+   hairline border (red while recording). Guides are per-panel Compose, never recorded.
+4. **[2026-12-01] Front/Back = TWO separate 9:16 files** (back→portrait encoder, front→landscape
+   encoder sized portrait via `DualRecorder(frontBack=true)`), NOT a PiP composite.
+   `FormatSelection` forces landscape=HD in FRONT_BACK so both always record. Review labels
+   Back/Front via `ReviewPayload.frontBack`. PiP composite + `pipCorner` removed.
+5. **[2026-12-01] landscapeRes OFF persistence bug FIXED**: decode used `?: HD` which conflated
+   stored "OFF" (→null) with absent key. Do instead: `when(raw){null->HD; "OFF"->null; else->valueOf}`.
+
 ## Domain Behavior Guardrails
 1. **[2026-12-01] Dual-format crop rule (ContentCam parity)**: portrait = full sensor height,
    width=height×9/16; landscape = full sensor width, height=width×9/16. Neither is a crop of the
