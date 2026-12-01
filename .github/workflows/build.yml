@@ -19,17 +19,39 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install SDK components
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Prepare Android SDK
+        run: |
+          SDKMANAGER="$(command -v sdkmanager || echo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager")"
+          echo "Using sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" >/dev/null 2>&1 || true
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
       - name: Build debug APK + run unit tests
-        run: ./gradlew :app:assembleDebug :app:testDebugUnitTest --stacktrace
+        id: build
+        run: |
+          set -o pipefail
+          ./gradlew :app:assembleDebug :app:testDebugUnitTest --stacktrace 2>&1 | tee build.log
+
+      - name: Surface compile errors as annotations
+        if: failure()
+        run: |
+          # Kotlin errors: e: file:///abs/path/File.kt:LINE:COL message
+          grep -E '^e: ' build.log | head -40 | while IFS= read -r line; do
+            path=$(echo "$line" | sed -E 's/^e: file:\/\/([^:]+):.*/\1/')
+            loc=$(echo "$line" | sed -E 's/^e: file:\/\/[^:]+:([0-9]+):([0-9]+).*/\1 \2/')
+            ln=$(echo "$loc" | cut -d' ' -f1); col=$(echo "$loc" | cut -d' ' -f2)
+            msg=$(echo "$line" | sed -E 's/^e: file:\/\/[^:]+:[0-9]+:[0-9]+ //' | sed 's/%/%25/g')
+            rel=${path#"$GITHUB_WORKSPACE/"}
+            echo "::error file=$rel,line=$ln,col=$col::$msg"
+          done
+          # Also surface Gradle-level failures (dependency/SDK/etc.)
+          grep -A6 'What went wrong' build.log | head -20 | while IFS= read -r l; do
+            echo "::error::$(echo "$l" | sed 's/%/%25/g')"
+          done
+          tail -25 build.log | while IFS= read -r l; do echo "::notice::$l"; done
 
       - name: Upload APK
         if: always()
