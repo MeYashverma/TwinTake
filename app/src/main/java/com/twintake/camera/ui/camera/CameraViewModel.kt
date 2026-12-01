@@ -237,6 +237,16 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleTeleprompter() = _state.update { it.copy(teleprompterOn = !it.teleprompterOn) }
+
+    /** Top-bar button: turn off if showing; otherwise show the script, or open the editor if empty. */
+    fun onTeleprompterButton() {
+        val s = _state.value
+        when {
+            s.teleprompterOn -> _state.update { it.copy(teleprompterOn = false) }
+            s.settings.teleprompterText.isBlank() -> _state.update { it.copy(teleprompterSheetOpen = true) }
+            else -> _state.update { it.copy(teleprompterOn = true) }
+        }
+    }
     fun toggleTimelapse() = _state.update { it.copy(timelapseMode = !it.timelapseMode) }
 
     fun tapFocus(nx: Float, ny: Float) { if (::engine.isInitialized) engine.tapFocus(nx, ny) }
@@ -260,7 +270,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveTeleprompter(text: String, speed: Float) {
         viewModelScope.launch { settingsRepo.update { it.copy(teleprompterText = text, teleprompterSpeed = speed) } }
-        _state.update { it.copy(teleprompterSheetOpen = false) }
+        _state.update { it.copy(teleprompterSheetOpen = false, teleprompterOn = text.isNotBlank()) }
     }
 
     // ---- Recording ----

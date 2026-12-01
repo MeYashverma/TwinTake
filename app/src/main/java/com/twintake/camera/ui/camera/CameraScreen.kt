@@ -101,7 +101,7 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
                     state = state,
                     onFormatDrawer = viewModel::toggleFormatDrawer,
                     onFlash = viewModel::toggleTorch,
-                    onTeleprompter = { if (state.teleprompterOn) viewModel.toggleTeleprompter() else viewModel.toggleTeleprompterSheet() },
+                    onTeleprompter = viewModel::onTeleprompterButton,
                     onTimelapse = viewModel::toggleTimelapse,
                     onFlip = viewModel::flipCamera,
                     onSettings = onSettings,
