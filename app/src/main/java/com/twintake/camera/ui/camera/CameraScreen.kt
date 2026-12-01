@@ -26,7 +26,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.twintake.camera.ui.camera.components.Banner
+import com.twintake.camera.ui.components.Banner
 import com.twintake.camera.ui.camera.components.BottomControls
 import com.twintake.camera.ui.camera.components.CountdownOverlay
 import com.twintake.camera.ui.camera.components.FormatDrawer

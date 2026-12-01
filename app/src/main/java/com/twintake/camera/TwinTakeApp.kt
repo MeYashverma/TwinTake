@@ -12,7 +12,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /** Manual DI container (ponytail: no Hilt for a single-screen camera app). */
-class AppContainer(app: Application) {
+class AppContainer(private val app: Application) {
     val settings = SettingsRepository(app)
     val projects = ProjectRepository(app)
     val takes = TakeRepository(app)
