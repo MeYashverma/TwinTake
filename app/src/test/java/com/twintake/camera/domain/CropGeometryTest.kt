@@ -1,0 +1,113 @@
+package com.twintake.camera.domain
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CropGeometryTest {
+
+    private val eps = 1e-4f
+
+    @Test
+    fun portraitKeepsFullSensorWidth() {
+        val r = CropGeometry.portraitCrop(4032, 3024)
+        assertEquals(0f, r.left, eps)
+        assertEquals(1f, r.right, eps)
+        // height = width * 9/16 in sensor pixels -> 2268 / 3024
+        assertEquals(2268f / 3024f, r.height, eps)
+    }
+
+    @Test
+    fun landscapeKeepsFullSensorHeight() {
+        val r = CropGeometry.landscapeCrop(4032, 3024)
+        assertEquals(0f, r.top, eps)
+        assertEquals(1f, r.bottom, eps)
+        // width = height * 9/16 -> 1701 / 4032
+        assertEquals(1701f / 4032f, r.width, eps)
+    }
+
+    @Test
+    fun cropsAreCenteredAndDistinct() {
+        val p = CropGeometry.portraitCrop(4032, 3024)
+        val l = CropGeometry.landscapeCrop(4032, 3024)
+        assertEquals(0.5f, (p.left + p.right) / 2, eps)
+        assertEquals(0.5f, (p.top + p.bottom) / 2, eps)
+        assertEquals(0.5f, (l.left + l.right) / 2, eps)
+        assertEquals(0.5f, (l.top + l.bottom) / 2, eps)
+        assertTrue("neither crop equals the other", p.width != l.width || p.height != l.height)
+    }
+
+    @Test
+    fun portraitCropHasSixteenNineSensorAspect() {
+        val r = CropGeometry.portraitCrop(4032, 3024)
+        // In sensor space the portrait crop is 16:9 (it becomes 9:16 after the 90 deg rotation).
+        assertEquals(16f / 9f, (r.width * 4032f) / (r.height * 3024f), 1e-3f)
+    }
+
+    @Test
+    fun landscapeHeldSwapsRoles() {
+        val p0 = CropGeometry.portraitCrop(4032, 3024, 0)
+        val p1 = CropGeometry.portraitCrop(4032, 3024, 1)
+        val l1 = CropGeometry.landscapeCrop(4032, 3024, 1)
+        assertEquals(p0.width, l1.width, eps)
+        assertEquals(p0.height, l1.height, eps)
+        assertEquals(1f, p1.height, eps) // full sensor height when held sideways
+    }
+
+    @Test
+    fun outputRotationBackCamera() {
+        assertEquals(90, CropGeometry.outputRotation(90, front = false, quarterTurns = 0))
+        assertEquals(0, CropGeometry.outputRotation(90, front = false, quarterTurns = 1))
+        assertEquals(270, CropGeometry.outputRotation(90, front = false, quarterTurns = 2))
+        assertEquals(180, CropGeometry.outputRotation(90, front = false, quarterTurns = 3))
+    }
+
+    @Test
+    fun outputRotationFrontCamera() {
+        assertEquals(270, CropGeometry.outputRotation(270, front = true, quarterTurns = 0))
+        assertEquals(0, CropGeometry.outputRotation(270, front = true, quarterTurns = 1))
+    }
+
+    @Test
+    fun insetShrinksUniformly() {
+        val r = CropGeometry.Rect(0f, 0f, 1f, 1f).inset(0.2f)
+        assertEquals(0.1f, r.left, eps)
+        assertEquals(0.9f, r.right, eps)
+        assertEquals(0.8f, r.width, eps)
+    }
+
+    @Test
+    fun scaledAboutCenterStaysCentered() {
+        val r = CropGeometry.Rect(0.2f, 0.3f, 0.8f, 0.7f).scaledAboutCenter(0.5f)
+        assertEquals(0.5f, (r.left + r.right) / 2, eps)
+        assertEquals(0.5f, (r.top + r.bottom) / 2, eps)
+        assertEquals(0.3f, r.width, eps)
+    }
+
+    @Test
+    fun shiftedClampsInsideSensor() {
+        val r = CropGeometry.Rect(0f, 0f, 0.5f, 0.5f).shifted(0.9f, -0.4f)
+        assertEquals(0.5f, r.left, eps)
+        assertEquals(0f, r.top, eps)
+        assertEquals(1f, r.right, eps)
+    }
+
+    @Test
+    fun outputSizes() {
+        assertEquals(1080 to 1920, CropGeometry.portraitSize(false))
+        assertEquals(2160 to 3840, CropGeometry.portraitSize(true))
+        assertEquals(1920 to 1080, CropGeometry.landscapeSize(false))
+        assertEquals(3840 to 2160, CropGeometry.landscapeSize(true))
+    }
+
+    @Test
+    fun nonFourThreeSensorStillValid() {
+        // 16:9 native stream: portrait crop height would exceed sensor height -> clamped.
+        val p = CropGeometry.portraitCrop(3840, 2160)
+        assertTrue(p.height <= 1f + eps)
+        assertTrue(p.width <= 1f + eps)
+        val l = CropGeometry.landscapeCrop(3840, 2160)
+        assertEquals(1f, l.height, eps) // full sensor height stays the horizontal extent
+        assertEquals(1215f / 3840f, l.width, eps)
+    }
+}

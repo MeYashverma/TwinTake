@@ -1,0 +1,67 @@
+package com.twintake.camera.domain
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class EisMathTest {
+
+    @Test
+    fun marginGrowsWithHorizonAndZoomLock() {
+        assertEquals(EisMath.BASE_MARGIN, EisMath.margin(false, false), 1e-4f)
+        assertEquals(EisMath.HORIZON_MARGIN, EisMath.margin(true, false), 1e-4f)
+        assertEquals(EisMath.HORIZON_MARGIN, EisMath.margin(false, true), 1e-4f)
+        assertTrue(EisMath.HORIZON_MARGIN > EisMath.BASE_MARGIN)
+    }
+
+    @Test
+    fun lowPassConverges() {
+        var v = 0f
+        repeat(200) { v = EisMath.lowPass(v, 1f, 0.1f) }
+        assertEquals(1f, v, 1e-3f)
+    }
+
+    @Test
+    fun lowPassAlphaZeroHolds() {
+        assertEquals(0.5f, EisMath.lowPass(0.5f, 1f, 0f), 1e-6f)
+    }
+
+    @Test
+    fun zoomLockSmoothsHarder() {
+        val base = EisMath.smoothingAlpha(1f, false)
+        val mid = EisMath.smoothingAlpha(20f, false)
+        val lock = EisMath.smoothingAlpha(80f, true)
+        assertTrue(lock < mid)
+        assertTrue(mid < base)
+    }
+
+    @Test
+    fun offsetClampedToHalfMargin() {
+        val m = 0.12f
+        assertEquals(0.06f, EisMath.clampOffset(0.5f, m), 1e-4f)
+        assertEquals(-0.06f, EisMath.clampOffset(-0.5f, m), 1e-4f)
+        assertEquals(0.02f, EisMath.clampOffset(0.02f, m), 1e-4f)
+    }
+
+    @Test
+    fun horizonCounterRollsAndClamps() {
+        assertEquals(-5f, EisMath.horizonCorrection(5f, true), 1e-4f)
+        assertEquals(15f, EisMath.horizonCorrection(-40f, true), 1e-4f)
+        assertEquals(-15f, EisMath.horizonCorrection(40f, true), 1e-4f)
+        assertEquals(0f, EisMath.horizonCorrection(40f, false), 1e-4f)
+    }
+
+    @Test
+    fun levelDetection() {
+        assertTrue(EisMath.isLevel(0.5f))
+        assertTrue(EisMath.isLevel(-1f))
+        assertFalse(EisMath.isLevel(2f))
+    }
+
+    @Test
+    fun maxRotationShrinksWithMargin() {
+        assertTrue(EisMath.maxRotationForMargin(0.2f) > EisMath.maxRotationForMargin(0.1f))
+        assertTrue(EisMath.maxRotationForMargin(0.12f) > 0f)
+    }
+}
