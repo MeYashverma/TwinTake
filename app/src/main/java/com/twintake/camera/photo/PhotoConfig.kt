@@ -16,6 +16,8 @@ data class PhotoConfig(
     val captureSize: PhotoSize,
     val format: PhotoFormat,
     val rawEnabled: Boolean,
+    /** Sensor RAW output size (largest RAW_SENSOR) when RAW is enabled; null otherwise. */
+    val rawSize: PhotoSize? = null,
     val aspects: PhotoAspects,
     val flash: PhotoFlash,
     val sensorOrientation: Int,

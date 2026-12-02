@@ -69,6 +69,10 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
+    // Genuine software HEIF still encoding (HEVC encoder). The only way to write real HEIC on Android
+    // (Bitmap.compress has no HEIC). Used reflectively in HeifEncoder so the framework compiles against
+    // the platform stub locally; resolved from Google Maven on CI.
+    implementation("androidx.heifwriter:heifwriter:1.0.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     testImplementation("junit:junit:4.13.2")

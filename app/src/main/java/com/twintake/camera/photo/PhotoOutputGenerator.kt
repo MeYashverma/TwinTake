@@ -35,10 +35,11 @@ class PhotoOutputGenerator(
         var error: String? = null
         try {
             for (p in processed) {
-                val ref = saveOne(p.bytes, p.fileName, p.widthPx, p.heightPx, p.portrait, config.format, meta, plan.project, saveToGallery, tempDir)
+                // Use the ACTUAL encoded format for the MIME (honest HEIC→JPEG fallback keeps them in sync).
+                val ref = saveOne(p.bytes, p.fileName, p.widthPx, p.heightPx, p.portrait, p.format, meta, plan.project, saveToGallery, tempDir)
                 if (ref != null) refs += ref else { error = "Couldn't save ${p.fileName}"; break }
                 if (p.originalBytes != null && p.originalFileName != null) {
-                    saveOne(p.originalBytes, p.originalFileName, p.widthPx, p.heightPx, p.portrait, config.format, meta, plan.project, saveToGallery, tempDir)
+                    saveOne(p.originalBytes, p.originalFileName, p.widthPx, p.heightPx, p.portrait, p.format, meta, plan.project, saveToGallery, tempDir)
                 }
             }
             var rawRef: PhotoFileRef? = null

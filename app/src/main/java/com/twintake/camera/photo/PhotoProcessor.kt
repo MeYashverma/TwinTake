@@ -11,20 +11,29 @@ import com.twintake.camera.domain.PhotoFormat
 import com.twintake.camera.domain.PhotoOutputPlan
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 
 /**
- * Turns ONE full-resolution JPEG into the planned aspect outputs. Pure framework processing, run OFF
- * the main thread by the capture engine. The source frame is decoded once and retained until every
- * output is generated; crops only remove pixels (never upscale). Every intermediate bitmap is recycled
- * promptly so peak memory stays bounded to roughly one full-res frame plus the current crop.
+ * Turns ONE full-resolution captured frame into the planned aspect outputs. Pure framework processing,
+ * run OFF the main thread. The source frame is decoded once and retained until every output is
+ * generated; crops only remove pixels (never upscale). Intermediates are recycled promptly.
  *
- * Orientation: decode → apply EXIF → guarantee upright via [PhotoCropGeometry.uprightRotation] → optional
- * front mirror. Cropping then happens in upright space, so it is robust to how the HAL wrote orientation.
- * The saved EXIF orientation is 1 (already upright). Styles are applied with the exact GL grade math.
+ * Formats (Iteration 23):
+ *  - JPEG: always available.
+ *  - HEIC: genuine software HEIF via [HeifEncoder] (HeifWriter/HEVC). Falls back to JPEG (and renames the
+ *    file) only if the encoder fails — never a renamed JPEG presented as HEIC.
+ *  - Ultra HDR: the source is a native JPEG_R frame; on API 34+ the decoded Bitmap carries a gain map.
+ *    `Bitmap.createBitmap` crops/rotates the gain map automatically and `Bitmap.compress(JPEG)` writes it
+ *    back, so the gain map survives dual-aspect cropping. The pixel grade preserves the gain map too.
+ *
+ * Orientation: decode → EXIF → upright fallback → optional front mirror, all in upright space. Saved
+ * EXIF orientation is 1 (already upright).
  */
 object PhotoProcessor {
 
-    fun process(jpegBytes: ByteArray, config: PhotoConfig, plan: PhotoOutputPlan): List<ProcessedPhoto> {
+    private class Encoded(val bytes: ByteArray, val format: PhotoFormat)
+
+    fun process(jpegBytes: ByteArray, config: PhotoConfig, plan: PhotoOutputPlan, tempDir: File): List<ProcessedPhoto> {
         val decoded = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size)
             ?: throw IllegalStateException("Couldn't decode the captured photo")
         var upright: Bitmap? = null
@@ -36,16 +45,19 @@ object PhotoProcessor {
             val results = ArrayList<ProcessedPhoto>(plan.outputs.size)
             for (spec in plan.outputs) {
                 val rect = PhotoCropGeometry.aspectCrop(region, spec.portrait)
-                var crop = Bitmap.createBitmap(upright, rect.left, rect.top, rect.width, rect.height)
+                // createBitmap crops the gain map too on API 34+ (Ultra HDR preserved through the crop).
+                val crop = Bitmap.createBitmap(upright, rect.left, rect.top, rect.width, rect.height)
                 try {
-                    val graded = encode(crop, config, plan.style, applyGrade = true)
+                    val graded = encode(crop, config, plan.style, applyGrade = true, tempDir, spec.fileName)
                     var original: ByteArray? = null
                     var originalName: String? = null
                     if (plan.keepOriginal && !plan.style.isNeutral) {
-                        original = encode(crop, config, plan.style, applyGrade = false)
-                        originalName = FileNaming.originalFileName(spec.fileName)
+                        val orig = encode(crop, config, plan.style, applyGrade = false, tempDir, spec.fileName)
+                        original = orig.bytes
+                        originalName = FileNaming.originalFileName(renameForFormat(spec.fileName, orig.format))
                     }
-                    results += ProcessedPhoto(spec.portrait, spec.fileName, graded, crop.width, crop.height, original, originalName)
+                    val finalName = renameForFormat(spec.fileName, graded.format)
+                    results += ProcessedPhoto(spec.portrait, finalName, graded.bytes, crop.width, crop.height, original, originalName, graded.format)
                 } finally {
                     crop.recycle()
                 }
@@ -60,62 +72,69 @@ object PhotoProcessor {
     /** Decode-space → upright: apply EXIF, then the aspect-based upright fallback, then front mirror. */
     private fun toUpright(decoded: Bitmap, jpegBytes: ByteArray, config: PhotoConfig): Bitmap {
         var current = decoded
-        // 1) Apply any EXIF orientation the HAL wrote (rotates pixels into the intended display space).
         val exif = runCatching { ExifInterface(ByteArrayInputStream(jpegBytes)) }.getOrNull()
         val orientation = exif?.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
             ?: ExifInterface.ORIENTATION_NORMAL
-        val exifMatrix = exifMatrix(orientation)
-        if (exifMatrix != null) current = transform(current, exifMatrix, decoded)
-        // 2) Guarantee upright relative to gravity (handles HALs that left sensor pixels with no EXIF).
+        exifMatrix(orientation)?.let { current = transform(current, it, decoded) }
         val rot = PhotoCropGeometry.uprightRotation(current.width, current.height, config.captureSize.width, config.captureSize.height, config.uprightRotation)
-        if (rot != 0) {
-            val m = Matrix().apply { postRotate(rot.toFloat()) }
-            current = transform(current, m, decoded)
-        }
-        // 3) Front mirror to match the (mirrored) preview, when enabled.
-        if (config.front && config.mirrorFront) {
-            val m = Matrix().apply { postScale(-1f, 1f) }
-            current = transform(current, m, decoded)
-        }
+        if (rot != 0) current = transform(current, Matrix().apply { postRotate(rot.toFloat()) }, decoded)
+        if (config.front && config.mirrorFront) current = transform(current, Matrix().apply { postScale(-1f, 1f) }, decoded)
         return current
     }
 
-    /** Create a transformed bitmap, recycling the previous one unless it is the original decoded frame. */
     private fun transform(src: Bitmap, matrix: Matrix, decoded: Bitmap): Bitmap {
+        // createBitmap(src,…,matrix) rotates/scales the attached gain map on API 34+ (Ultra HDR).
         val out = Bitmap.createBitmap(src, 0, 0, src.width, src.height, matrix, true)
         if (out !== src && src !== decoded) src.recycle()
         return out
     }
 
-    private fun encode(crop: Bitmap, config: PhotoConfig, style: com.twintake.camera.domain.StyleGrade, applyGrade: Boolean): ByteArray {
+    private fun encode(crop: Bitmap, config: PhotoConfig, style: com.twintake.camera.domain.StyleGrade, applyGrade: Boolean, tempDir: File, baseName: String): Encoded {
+        val wantHdr = config.format == PhotoFormat.ULTRA_HDR && Build.VERSION.SDK_INT >= 34
         var bitmap = crop
         var owned = false
         if (applyGrade && !style.isNeutral) {
-            // Grade a mutable copy so the un-graded original (if requested) stays intact.
             bitmap = crop.copy(Bitmap.Config.ARGB_8888, true)
             owned = true
+            // Preserve the Ultra HDR gain map across the pixel grade (it lives alongside the base pixels).
+            val gainmap = if (wantHdr) runCatching { crop.gainmap }.getOrNull() else null
             val pixels = IntArray(bitmap.width * bitmap.height)
             bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
             style.applyToPixels(pixels)
             bitmap.setPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+            if (gainmap != null) runCatching { bitmap.gainmap = gainmap }
         }
         try {
-            val out = ByteArrayOutputStream()
-            // HEIC CompressFormat exists on API 30+; resolve by name so this compiles against any SDK
-            // stub and uses the real constant on device. JPEG is the always-available default.
-            val format = if (config.format == PhotoFormat.HEIC && Build.VERSION.SDK_INT >= 30) {
-                runCatching { Bitmap.CompressFormat.valueOf("HEIC") }.getOrDefault(Bitmap.CompressFormat.JPEG)
-            } else {
-                Bitmap.CompressFormat.JPEG
+            if (config.format == PhotoFormat.HEIC) {
+                val tmp = File(tempDir, "heic_$baseName")
+                if (HeifEncoder.encode(bitmap, tmp.absolutePath, config.jpegQuality)) {
+                    val bytes = tmp.readBytes()
+                    runCatching { tmp.delete() }
+                    if (bytes.isNotEmpty()) return Encoded(bytes, PhotoFormat.HEIC)
+                }
+                runCatching { tmp.delete() }
+                // Honest fallback: real JPEG bytes, and the caller renames the file to .jpg.
+                return Encoded(compressJpeg(bitmap, config.jpegQuality), PhotoFormat.JPEG)
             }
-            bitmap.compress(format, config.jpegQuality.coerceIn(1, 100), out)
-            return out.toByteArray()
+            // JPEG and Ultra HDR both compress to JPEG; on API 34+ compress writes the gain map back.
+            return Encoded(compressJpeg(bitmap, config.jpegQuality), if (wantHdr) PhotoFormat.ULTRA_HDR else PhotoFormat.JPEG)
         } finally {
             if (owned) bitmap.recycle()
         }
     }
 
-    /** Matrix that corrects raw pixels for an EXIF orientation tag (1..8). Null for normal/unknown. */
+    private fun compressJpeg(bitmap: Bitmap, quality: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(1, 100), out)
+        return out.toByteArray()
+    }
+
+    /** Align the file extension with the ACTUAL encoded format (e.g. HEIC→JPEG fallback). */
+    private fun renameForFormat(name: String, format: PhotoFormat): String {
+        val base = name.substringBeforeLast('.')
+        return "$base.${format.ext}"
+    }
+
     private fun exifMatrix(orientation: Int): Matrix? {
         val m = Matrix()
         when (orientation) {

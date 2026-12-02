@@ -50,6 +50,8 @@ data class ProcessedPhoto(
     /** Un-graded original bytes when a style is applied and originals are kept; null otherwise. */
     val originalBytes: ByteArray? = null,
     val originalFileName: String? = null,
+    /** The ACTUAL encoded format (may differ from the request on an honest HEIC→JPEG fallback). */
+    val format: com.twintake.camera.domain.PhotoFormat = com.twintake.camera.domain.PhotoFormat.JPEG,
 ) {
     override fun equals(other: Any?): Boolean = this === other
     override fun hashCode(): Int = System.identityHashCode(this)
