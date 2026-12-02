@@ -12,7 +12,7 @@ not a crop of the other. Pro stabilization, 0.5–100× zoom, and real manual co
 [![Release](https://img.shields.io/github/v/release/MeYashverma/TwinTake?color=E5484D&label=release)](https://github.com/MeYashverma/TwinTake/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-F5B84C.svg)](LICENSE)
 ![Android](https://img.shields.io/badge/Android-10%2B-7BD88F.svg)
-![Tests](https://img.shields.io/badge/tests-169%20passing-7BD88F.svg)
+![Tests](https://img.shields.io/badge/tests-230%20passing-7BD88F.svg)
 
 **[Website](https://meyashverma.github.io/TwinTake/)** · **[Download APK](https://github.com/MeYashverma/TwinTake/releases/latest)** · **[Architecture](docs/ARCHITECTURE.md)** · **[Testing](docs/TESTING.md)**
 
@@ -75,7 +75,7 @@ Requires Android SDK 35 + JDK 17 (standard Android toolchain):
 ```bash
 ./gradlew :app:assembleDebug        # APK at app/build/outputs/apk/debug/
 ./gradlew :app:assembleRelease      # signed, non-debuggable release APK
-./gradlew :app:testDebugUnitTest    # 169 domain unit tests
+./gradlew :app:testDebugUnitTest    # 230 domain unit tests
 ```
 
 CI ([`.github/workflows/build.yml`](.github/workflows/build.yml)) builds the APK and runs tests on every push.
@@ -113,10 +113,16 @@ cd website && python3 -m http.server 8080   # then open http://localhost:8080
 
 ## Status & honest limitations
 
-Complete implementation; domain logic is unit-tested (169 tests) and framework code is compile-verified on CI.
+Complete implementation; domain logic is unit-tested (230 tests) and framework code is compile-verified on CI.
 Camera/GL behavior requires on-device confirmation — CI cannot exercise a real camera. Known limitations
 (radial blur ≠ depth blur, sharpen ≠ true super-resolution, no MP4 crash-finalize) are documented in
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
+**Photo Mode (Iteration 22, in progress on PR #3):** a PHOTO mode alongside video — one shutter yields
+a Portrait 9:16 **and** a Landscape 16:9 crop of the *same* full-resolution sensor frame. Core is
+CI-verified (build + 230 tests); on-device capture is pending. RAW / Ultra HDR / Burst / Bracketing /
+Night are honestly gated (not yet available). See [`docs/PHOTO-MODE.md`](docs/PHOTO-MODE.md),
+[`docs/PHOTO-ARCHITECTURE.md`](docs/PHOTO-ARCHITECTURE.md), and [`docs/AUDIT-PHOTO-01.md`](docs/AUDIT-PHOTO-01.md).
 
 ## License
 
