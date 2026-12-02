@@ -33,10 +33,9 @@ class RenderThread {
 
     private var core: EglCore? = null
     private var program: FrameProgram? = null
-    // Iter18 4K optimization: render the graded/zoomed back crop once to an offscreen target, then
-    // cheap-blit to both encoders. Falls back to direct draws if the FBO/blit is unavailable.
-    private var backTarget: FrameTarget? = null
-    private var blit: BlitProgram? = null
+    // Iter20: one-shot encode-geometry diagnostic (stream dims, rotation, upright aspect, encoder px)
+    // so a device log can confirm the recording is full-res and undistorted without guessing.
+    private var encGeomLogged = false
 
     private var backTex = 0
     private var backSt: SurfaceTexture? = null
@@ -324,15 +323,25 @@ class RenderThread {
             // expensive graded/zoomed pass + cheap blits); the front encoder stays direct. If the FBO
             // is unavailable, fall back to the proven direct draws so recording never breaks.
             if (pts != null) {
-                val useFbo = !frontReady && ensureFbo(p) && renderBackToFbo(prog, p)
-                if (useFbo) {
-                    portrait?.let { blitCover(it, p, pts) }
-                    if (p.landscapeEnabled) landscape?.let { blitCover(it, p, pts) }
-                } else {
-                    portrait?.let { drawCoverClip(it, prog, p, pts) }
-                    if (frontReady) landscape?.let { drawFront(it, prog, p, pts) }
-                    else if (p.landscapeEnabled) landscape?.let { drawCoverClip(it, prog, p, pts) }
+                if (!encGeomLogged) {
+                    encGeomLogged = true
+                    val baked = Orientation.stHasBakedRotation(backMat)
+                    val aspectRot = Orientation.aspectRotation(p.rotationPortrait, baked, p.rotationOffset)
+                    val fullAspect = CropGeometry.screenAspect(TexTransform.FULL, p.sensorW, p.sensorH, aspectRot)
+                    android.util.Log.i(
+                        "TwinTakeRec",
+                        "ENC geom stream=${p.sensorW}x${p.sensorH} rotP=${p.rotationPortrait} rotOff=${p.rotationOffset} " +
+                            "aspectRot=$aspectRot fullAspect=$fullAspect portrait=${portrait?.width}x${portrait?.height} " +
+                            "landscape=${landscape?.width}x${landscape?.height} frontReady=$frontReady (direct single-pass)",
+                    )
                 }
+                // Iter20: DIRECT single-pass draws (proven viewport-clip). The Iter18 offscreen-FBO
+                // fast-path was removed: its sensor->FBO->encoder DOUBLE resample softened the recording
+                // ("not original quality"). Sampling the camera texture once straight into each encoder
+                // keeps full sensor detail. Previews still draw first so Record never stalls the view.
+                portrait?.let { drawCoverClip(it, prog, p, pts) }
+                if (frontReady) landscape?.let { drawFront(it, prog, p, pts) }
+                else if (p.landscapeEnabled) landscape?.let { drawCoverClip(it, prog, p, pts) }
             }
         } catch (e: Exception) {
             onError?.invoke("Render error: ${e.message}")
@@ -407,15 +416,24 @@ class RenderThread {
     private fun drawFront(win: WindowSurface, prog: FrameProgram, p: RenderParams, pts: Long,
                           rounded: Boolean = false, radiusPx: Float = 0f) {
         if (!win.makeCurrent()) return
-        GLES20.glViewport(0, 0, win.width, win.height)
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        GLES20.glViewport(0, 0, win.width, win.height)
         if (rounded) GLES20.glClearColor(0f, 0f, 0f, 0f) else GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        // Iter20: viewport-clip cover — the SAME proven mechanism as drawCoverClip, NOT a UV-scale crop.
+        // The old coverUvScale path stretched the front feed on device (squeezed video). Render the full
+        // upright front frame into a virtual viewport matching its own aspect, then let GL clip the
+        // overflow to the window -> a true center crop that is never squeezed (squares stay squares).
         val baked = Orientation.stHasBakedRotation(frontMat)
         val aspectRot = Orientation.aspectRotation(p.frontRotation, baked, p.rotationOffset)
-        val inputAspect = CropGeometry.screenAspect(TexTransform.FULL, 1280, 720, aspectRot)
-        val (uvX, uvY) = CropGeometry.coverUvScale(inputAspect, win.width.toFloat() / win.height.toFloat())
-        val tex = TexTransform.build(frontMat, TexTransform.FULL, p.frontRotation, 1f, 0f, 0f, 0f, p.frontMirror, 0f, p.rotationOffset, uvX, uvY)
+        val fullAspect = CropGeometry.screenAspect(TexTransform.FULL, 1280, 720, aspectRot)
+        val windowAspect = win.width.toFloat() / win.height.toFloat()
+        var vw: Int
+        var vh: Int
+        if (fullAspect < windowAspect) { vw = win.width; vh = (vw / fullAspect).toInt().coerceAtLeast(win.height) }
+        else { vh = win.height; vw = (vh * fullAspect).toInt().coerceAtLeast(win.width) }
+        GLES20.glViewport((win.width - vw) / 2, (win.height - vh) / 2, vw, vh)
+        val tex = TexTransform.build(frontMat, TexTransform.FULL, p.frontRotation, 1f, 0f, 0f, 0f, p.frontMirror, 0f, p.rotationOffset)
         prog.draw(frontTex, tex, 1f / 1280f, 1f / 720f, 0f, 0f, rounded, radiusPx, win.width.toFloat(), win.height.toFloat())
         win.swap(pts)
     }
@@ -497,76 +515,6 @@ class RenderThread {
         win.swap(ts)
     }
 
-    // ---- Iter18 4K FBO path (encoders only; previews stay on the proven direct path) ----
-
-    /** Upright (rotated) sensor dims for the offscreen target. */
-    private fun uprightDims(p: RenderParams): Pair<Int, Int> {
-        val baked = Orientation.stHasBakedRotation(backMat)
-        val aspectRot = Orientation.aspectRotation(p.rotationPortrait, baked, p.rotationOffset)
-        val swap = ((aspectRot % 360) / 90) % 2 == 1
-        return if (swap) p.sensorH to p.sensorW else p.sensorW to p.sensorH
-    }
-
-    /** Create/resize the offscreen target + blit program; true when the FBO path is usable. */
-    private fun ensureFbo(p: RenderParams): Boolean {
-        val b = blit ?: runCatching { BlitProgram().apply { init() } }.getOrNull()?.also { blit = it }
-        if (b == null) return false
-        val (w, h) = uprightDims(p)
-        val cur = backTarget
-        if (cur == null || cur.width != w || cur.height != h || !cur.isValid) {
-            cur?.release()
-            backTarget = FrameTarget(w, h)
-        }
-        return backTarget?.isValid == true
-    }
-
-    /** Render the graded/zoomed upright back crop into the offscreen target (one expensive pass). */
-    private fun renderBackToFbo(prog: FrameProgram, p: RenderParams): Boolean {
-        val target = backTarget ?: return false
-        val c = core ?: return false
-        target.bind()
-        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
-        GLES20.glClearColor(0f, 0f, 0f, 1f)
-        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-        val baked = Orientation.stHasBakedRotation(backMat)
-        val shaderRot = Orientation.appliedRotation(p.rotationPortrait, baked, p.rotationOffset)
-        val th = Math.toRadians(shaderRot.toDouble())
-        val pc = kotlin.math.cos(th).toFloat(); val ps = kotlin.math.sin(th).toFloat()
-        val warpX = p.eisDx + (pc * p.panX - ps * p.panY)
-        val warpY = p.eisDy + (ps * p.panX + pc * p.panY)
-        val guardInset = maxOf(p.eisInset, EisMath.EDGE_GUARD_INSET)
-        val tex = TexTransform.build(backMat, TexTransform.FULL, p.rotationPortrait, p.glScale, warpX, warpY, p.rollDeg, p.mirror, guardInset, p.rotationOffset)
-        prog.draw(backTex, tex, 1f / p.sensorW, 1f / p.sensorH, p.sharpen, p.blur, false, 0f)
-        // Restore a neutral draw target; the caller makes each encoder window current next.
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
-        return true
-    }
-
-    /** Cheap cover-clip blit of the offscreen target to an encoder window (no re-sampling/sharpen). */
-    private fun blitCover(win: WindowSurface, p: RenderParams, pts: Long) {
-        val target = backTarget ?: return
-        val b = blit ?: return
-        if (!win.makeCurrent()) return
-        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
-        GLES20.glViewport(0, 0, win.width, win.height)
-        GLES20.glClearColor(0f, 0f, 0f, 1f)
-        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-        val fullAspect = target.width.toFloat() / target.height.toFloat()
-        val windowAspect = win.width.toFloat() / win.height.toFloat()
-        var vw: Int; var vh: Int
-        if (fullAspect < windowAspect) { vw = win.width; vh = (vw / fullAspect).toInt().coerceAtLeast(win.height) }
-        else { vh = win.height; vw = (vh * fullAspect).toInt().coerceAtLeast(win.width) }
-        val baked = Orientation.stHasBakedRotation(backMat)
-        val aspectRot = Orientation.aspectRotation(p.rotationPortrait, baked, p.rotationOffset)
-        val guardInset = maxOf(p.eisInset, EisMath.EDGE_GUARD_INSET)
-        val overscan = EisMath.coverOverscan(p.eisDx, p.eisDy, p.rollDeg, fullAspect, guardInset)
-        vw = (vw * overscan).toInt().coerceAtLeast(win.width)
-        vh = (vh * overscan).toInt().coerceAtLeast(win.height)
-        GLES20.glViewport((win.width - vw) / 2, (win.height - vh) / 2, vw, vh)
-        b.draw(target.texture)
-        win.swap(pts)
-    }
-
     private fun solidRect(prog: FrameProgram, x: Int, y: Int, w: Int, h: Int, r: Float, g: Float, b: Float, a: Float) {
         GLES20.glViewport(x, y, w, h)
         prog.drawSolid(r, g, b, a)
@@ -578,8 +526,6 @@ class RenderThread {
         handler.post {
             try {
                 previewA?.release(); previewB?.release(); previewC?.release(); portrait?.release(); landscape?.release()
-                backTarget?.release(); backTarget = null
-                blit?.release(); blit = null
                 backSt?.setOnFrameAvailableListener(null)
                 backSt?.release(); backSurface?.release()
                 releaseFrontInternal()

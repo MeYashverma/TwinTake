@@ -697,7 +697,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     eisDx = smoothWarpDx, eisDy = smoothWarpDy, eisInset = eisInset, rollDeg = smoothWarpRoll,
                     mirror = primaryFront && s.settings.mirrorFront,
                     blur = s.manual.blur,
-                    sharpen = ZoomModel.sharpenStrength(displayZoom),
+                    sharpen = ZoomModel.outputSharpen(displayZoom),
                     landscapeEnabled = s.resolved.dualFile,
                     frontBackMode = frontBack,
                     frontMirror = s.settings.mirrorFront,

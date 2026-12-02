@@ -85,4 +85,21 @@ class ZoomModelTest {
         assertEquals(1f, ZoomModel.sharpenStrength(100f), eps)
         assertTrue(ZoomModel.sharpenStrength(55f) in 0f..1f)
     }
+
+    @Test
+    fun outputSharpenHasBaselineFloorAndRampsToFull() {
+        // Gentle floor at 1x so the recording is never unsharpened/soft.
+        assertEquals(ZoomModel.BASELINE_SHARPEN, ZoomModel.outputSharpen(1f), eps)
+        assertEquals(ZoomModel.BASELINE_SHARPEN, ZoomModel.outputSharpen(10f), eps)
+        // Full strength at max digital zoom.
+        assertEquals(1f, ZoomModel.outputSharpen(100f), eps)
+        // Monotonic non-decreasing and always within [baseline, 1].
+        var prev = ZoomModel.outputSharpen(1f)
+        for (z in listOf(1f, 5f, 10f, 25f, 55f, 80f, 100f)) {
+            val v = ZoomModel.outputSharpen(z)
+            assertTrue(v in ZoomModel.BASELINE_SHARPEN..1f)
+            assertTrue(v >= prev - eps)
+            prev = v
+        }
+    }
 }

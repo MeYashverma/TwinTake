@@ -77,4 +77,13 @@ object ZoomModel {
         total >= MAX_ZOOM -> 1f
         else -> (total - SHARPEN_THRESHOLD) / (MAX_ZOOM - SHARPEN_THRESHOLD)
     }
+
+    /**
+     * Baseline detail sharpening for the GL video feed (Iteration 20). The camera's SurfaceTexture
+     * stream lacks the ISP's native output sharpening, so at 1x the recording looked soft ("not original
+     * quality"). A gentle floor restores natural crispness at every zoom, then ramps to full strength for
+     * high digital zoom. Applied to preview AND recording (WYSIWYG). Kept low to avoid halos/noise.
+     */
+    const val BASELINE_SHARPEN = 0.15f
+    fun outputSharpen(total: Float): Float = BASELINE_SHARPEN + (1f - BASELINE_SHARPEN) * sharpenStrength(total)
 }

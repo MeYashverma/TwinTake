@@ -222,65 +222,6 @@ class FrameProgram {
     }
 }
 
-/**
- * Minimal textured-quad blit (sampler2D) for copying an offscreen [FrameTarget] to an output window
- * (Iteration 18). No crop/warp/grade — the source FBO already contains the upright graded crop; the
- * caller sets the cover-clip viewport. Cheap (single sample), so 4K encoder blits cost far less than
- * re-sampling the external OES camera texture with sharpen/grade.
- */
-class BlitProgram {
-    private var program = 0
-    private var aPosition = 0
-    private var aTexCoord = 0
-    private val quad: FloatBuffer = ByteBuffer.allocateDirect(16 * 4)
-        .order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
-            put(floatArrayOf(-1f, -1f, 0f, 0f))
-            put(floatArrayOf(1f, -1f, 1f, 0f))
-            put(floatArrayOf(-1f, 1f, 0f, 1f))
-            put(floatArrayOf(1f, 1f, 1f, 1f))
-            position(0)
-        }
-
-    fun init() {
-        program = GlUtil.buildProgram(VERT, FRAG)
-        aPosition = GLES20.glGetAttribLocation(program, "aPosition")
-        aTexCoord = GLES20.glGetAttribLocation(program, "aTexCoord")
-    }
-
-    fun draw(textureId: Int) {
-        GLES20.glUseProgram(program)
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId)
-        quad.position(0)
-        GLES20.glVertexAttribPointer(aPosition, 2, GLES20.GL_FLOAT, false, 16, quad)
-        GLES20.glEnableVertexAttribArray(aPosition)
-        quad.position(2)
-        GLES20.glVertexAttribPointer(aTexCoord, 2, GLES20.GL_FLOAT, false, 16, quad)
-        GLES20.glEnableVertexAttribArray(aTexCoord)
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-        GLES20.glDisableVertexAttribArray(aPosition)
-        GLES20.glDisableVertexAttribArray(aTexCoord)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
-    }
-
-    fun release() { if (program != 0) GLES20.glDeleteProgram(program); program = 0 }
-
-    companion object {
-        private const val VERT = """
-            attribute vec4 aPosition;
-            attribute vec4 aTexCoord;
-            varying vec2 vTexCoord;
-            void main() { gl_Position = aPosition; vTexCoord = aTexCoord.xy; }
-        """
-        private const val FRAG = """
-            precision mediump float;
-            varying vec2 vTexCoord;
-            uniform sampler2D uTexture;
-            void main() { gl_FragColor = texture2D(uTexture, vTexCoord); }
-        """
-    }
-}
-
 object GlUtil {
     fun buildProgram(vertex: String, fragment: String): Int {
         val vs = compile(GLES20.GL_VERTEX_SHADER, vertex)
