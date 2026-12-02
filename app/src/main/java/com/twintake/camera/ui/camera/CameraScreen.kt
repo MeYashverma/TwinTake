@@ -358,13 +358,16 @@ private fun stackedGeo(stage: Rect, gap: Float): Pair<Geo, Geo> {
     val stageW = stage.width
     val stageH = stage.height
     val availH = (stageH - gap).coerceAtLeast(0f)
-    var topH = availH * 0.60f
-    var topW = topH * 9f / 16f
-    if (topW > stageW) { topW = stageW; topH = topW * 16f / 9f }
+    // ContentCam split: a full-width 16:9 box at the bottom, and the 9:16 box fills ALL the remaining
+    // height above it (larger/taller than before, no empty space). The bottom is capped at 38% of the
+    // height so the top always keeps the majority of the stage.
     var botW = stageW
     var botH = botW * 9f / 16f
-    val botMax = (availH - topH).coerceAtLeast(0f)
-    if (botH > botMax) { botH = botMax; botW = botH * 16f / 9f }
+    val botCap = availH * 0.38f
+    if (botH > botCap) { botH = botCap; botW = botH * 16f / 9f }
+    var topH = (availH - botH).coerceAtLeast(0f)
+    var topW = topH * 9f / 16f
+    if (topW > stageW) { topW = stageW; topH = topW * 16f / 9f }
     val totalH = topH + gap + botH
     val startY = stage.top + (stageH - totalH) / 2f
     val topX = stage.left + (stageW - topW) / 2f

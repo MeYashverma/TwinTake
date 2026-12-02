@@ -201,6 +201,19 @@ class CropGeometryTest {
     }
 
     @Test
+    fun fullUprightFrameIsWiderThanPortraitCrop() {
+        // Batch 10: the 16:9 landscape uses the FULL sensor horizontal FOV (more left/right), wider than
+        // the 9:16 crop's narrow width — ContentCam parity. Screen width after upright 90 deg = height*sensorH.
+        val sensorW = 1920
+        val sensorH = 1440
+        val full = CropGeometry.Rect(0f, 0f, 1f, 1f)
+        val portrait = CropGeometry.portraitCrop(sensorW, sensorH)
+        val fullWidth = full.height * sensorH          // 1440 (full sensor height on screen)
+        val portraitWidth = portrait.height * sensorH  // 1080 (9:16 crop width on screen)
+        assertTrue(fullWidth > portraitWidth)
+    }
+
+    @Test
     fun fullUprightFrameCroppedToLandscapeIsUndistorted() {
         // Bulletproof 16:9 path (batch 8): the FULL sensor frame drawn upright (3:4) and center-cropped
         // to 16:9 in screen space. Same rotation as the 9:16 main, so it can't squash on any HAL.

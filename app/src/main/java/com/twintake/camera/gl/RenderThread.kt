@@ -233,12 +233,12 @@ class RenderThread {
      * 16:9 landscape output (preview mini + Split box + encoder), GUARANTEED undistorted.
      *
      * Instead of computing a crop aspect (which mismatched the device and squeezed the image), this
-     * renders the EXACT same content as the proven-correct 9:16 main (portraitCrop + rotationPortrait,
-     * same zoom/EIS) into a 9:16 VIRTUAL viewport that is taller than the 16:9 window, centered vertically.
-     * GL clips the rendering to the window's surface bounds, so only the center horizontal band shows —
-     * a true top/bottom crop. Because the virtual viewport has the SAME 9:16 aspect the main renders into,
-     * every square stays a perfect square (identical proportions to the portrait), on any HAL. No aspect
-     * math, no rotation-parity guess, no UV scaling — just viewport geometry + clipping.
+     * renders the FULL sensor frame upright (the camera's WIDE horizontal view — more left/right than the
+     * 9:16 crop, ContentCam-style) into a VIRTUAL viewport whose aspect matches that upright frame, then
+     * lets GL clip the overflow to the 16:9 window. Because the virtual viewport aspect == the content's
+     * actual upright aspect, the image is never stretched (squares stay squares); the clip just crops the
+     * longer axis. The upright aspect comes from screenAspect, which is reliable here because the 9:16
+     * main provably renders correct proportions with the same rotation. No UV scaling — viewport + clip.
      */
     private fun drawLandscapeCrop(win: WindowSurface, prog: FrameProgram, p: RenderParams, pts: Long) {
         if (!win.makeCurrent()) return
@@ -246,15 +246,23 @@ class RenderThread {
         GLES20.glViewport(0, 0, win.width, win.height)
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-        // 9:16 virtual viewport at the window's width; taller than the 16:9 window so the top/bottom
-        // overflow is clipped by the surface, leaving the center 16:9 band. vy is negative (centered).
-        val vw = win.width
-        val vh = (vw * 16f / 9f).toInt().coerceAtLeast(win.height)
+        // Upright full-frame aspect (w/h). Same rotation path as the proven 9:16 main.
+        val baked = Orientation.stHasBakedRotation(backMat)
+        val aspectRot = Orientation.aspectRotation(p.rotationPortrait, baked, p.rotationOffset)
+        val fullAspect = CropGeometry.screenAspect(TexTransform.FULL, p.sensorW, p.sensorH, aspectRot)
+        // "Cover" virtual viewport: match the content aspect and overflow the window on the longer axis,
+        // centered, so GL clips a true center crop (top/bottom for a tall frame, left/right for a wide one).
+        val windowAspect = win.width.toFloat() / win.height.toFloat()
+        val vw: Int
+        val vh: Int
+        if (fullAspect < windowAspect) { vw = win.width; vh = (vw / fullAspect).toInt().coerceAtLeast(win.height) }
+        else { vh = win.height; vw = (vh * fullAspect).toInt().coerceAtLeast(win.width) }
+        val vx = (win.width - vw) / 2
         val vy = (win.height - vh) / 2
-        GLES20.glViewport(0, vy, vw, vh)
-        // Same transform as the 9:16 main (uvScale defaults to 1): the virtual viewport already matches
-        // the content aspect, so no cover-fit is needed and the image cannot be stretched.
-        val tex = TexTransform.build(backMat, p.portraitCrop, p.rotationPortrait, p.glScale, p.eisDx, p.eisDy, p.rollDeg, p.mirror, p.eisInset, p.rotationOffset)
+        GLES20.glViewport(vx, vy, vw, vh)
+        // Full frame, same rotation/zoom/EIS as the main (uvScale defaults to 1): the virtual viewport
+        // already matches the content aspect, so the wide view cannot be stretched.
+        val tex = TexTransform.build(backMat, TexTransform.FULL, p.rotationPortrait, p.glScale, p.eisDx, p.eisDy, p.rollDeg, p.mirror, p.eisInset, p.rotationOffset)
         prog.draw(backTex, tex, 1f / p.sensorW, 1f / p.sensorH, p.sharpen, p.blur, false, 0f)
         win.swap(pts)
     }
