@@ -2,13 +2,13 @@
 
 ## Automated (run on every push via `.github/workflows/build.yml`)
 - `:app:assembleDebug` — full Compose + Camera2 + GL + MediaCodec compile, APK artifact.
-- `:app:testDebugUnitTest` — 93 domain tests (crop geometry + center-crop aspect + exact UV cover-fit,
+- `:app:testDebugUnitTest` — 94 domain tests (crop geometry + center-crop aspect + exact UV cover-fit,
   zoom split, format fallbacks, bitrates/storage, white balance, EIS clamp + rate-independent damping,
   manual mapping, filenames, trim, time formatting, orientation + effective aspect rotation).
 
 ## Local sandbox verification (this environment)
 - Domain logic compiled + executed with a JDK (PyPI `jdk4py`) + Kotlin compiler (embedded in the
-  Kotlin Jupyter wheel) against a JUnit-compatible harness: **93/93 pass**.
+  Kotlin Jupyter wheel) against a JUnit-compatible harness: **94/94 pass**.
 - Framework code (`camera/`, `gl/`, `record/`, `data/TakeRepository`) compile-checked against AOSP
   `android.jar` (API 35). Caught + fixed a real API-name bug (`LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION`).
 - Compose UI cannot compile locally (androidx artifacts unreachable); CI is authoritative for it.
@@ -60,10 +60,13 @@ Run on a recent flagship (concurrent + 4K60 capable) AND a mid-range phone (fall
 - [ ] Expand icon (↗↙) switches Mode 1 ↔ Mode 2 (PiP ↔ Split), NOT just re-centering the box.
 - [ ] Split panels never overlap the zoom pills / Record button (they live between the bars).
 
-### Aspect / reticle / HUD (batch 7 — exact center-crop UV, yellow target, spacing)
-- [ ] REGRESSION (was squashed): the 16:9 PiP mini AND the bottom 16:9 Stacked Split box show a face /
-      doorway with natural 1:1 proportions — identical to the 9:16 main, never stretched horizontally.
-      Works on a pre-rotating HAL too (effective-rotation aspect math).
+### Aspect / reticle / HUD (batch 7 + batch 8 final — center-crop UV, yellow target, spacing)
+- [ ] REGRESSION (was squashed, batches 5/7/8): the 16:9 PiP mini AND the bottom 16:9 Stacked Split box
+      show a face / wall / doorway with natural 1:1 proportions — identical to the 9:16 main, a natural
+      wide horizontal center-crop, NEVER stretched. Batch 8 renders the full upright frame (same rotation
+      as the 9:16 main) and screen-space center-crops to 16:9, so it's undistorted on any HAL.
+- [ ] REGRESSION (was jittery): pan the camera slowly → the live preview glides smoothly with no
+      frame-to-frame jitter; hand shake is absorbed; intentional pans are followed (not fought).
 - [ ] Zoom to 15x → a crisp YELLOW target rectangle appears centered in the top-right wide-feed mini;
       zoom to 100x → the rectangle is clearly SMALLER (inverse-zoom), with a center target dot.
 - [ ] Hand shake → preview AND recording stabilized (gyro EIS warp applied in GL with ~12% overscan),

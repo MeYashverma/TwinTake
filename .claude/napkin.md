@@ -179,6 +179,19 @@ on the GL thread) + `updateTexImage()` running with a destroyed preview window s
 - **Don't reintroduce**: mapping a feed 1:1 into a mismatched-aspect viewport; coverToAspect with the
   requested (not effective) rotation; amber tracker; multi-line storage label overlapping pills.
 
+## Iteration 8 — 16:9 squash FINAL + smoother EIS (2026-12-01), CI 46836865749, 94 tests, commit 1fbd59e
+1. **16:9 bulletproof**: batches 5/7 failed because landscapeCrop is nominally 16:9 so the aspect
+   correction was a no-op — distortion was INSIDE the sensor-crop+rotation+ST interaction (HAL-specific).
+   FIX: landscape preview AND encoder now draw `TexTransform.FULL` with `p.rotationPortrait` (the SAME
+   proven-correct upright path as the 9:16 main); drawBack's coverUvScale center-crops it to 16:9 in SCREEN
+   space. No sensor-space ambiguity left; keeps wide landscape FOV (full sensor height horizontal); 1:1
+   proportions guaranteed; WYSIWYG recording. Don't go back to landscapeCrop for the 16:9 render path.
+2. **Smoother EIS**: warp=(smooth-current) carries raw `current` sensor noise as jitter. Added render-side
+   low-pass of dx/dy/roll in ticker (EisMath.OUTPUT_SMOOTH_TAU=0.05s, alphaForDt at 16ms) — removes jitter,
+   NO steady-state pan latency (constant offset passes through). Raised gyro timeConstantSeconds ~20%
+   (base 0.26->0.32, tiers up). smoothWarpDx/Dy/Roll member state in VM. levelRollDeg still raw warp.
+- **Don't reintroduce**: aspect-from-rotation prediction as the sole 16:9 fix; raw unsmoothed warp to GL.
+
 ## Domain Behavior Guardrails
 1. **[2026-12-01] Dual-format crop rule (ContentCam parity)**: portrait = full sensor height,
    width=height×9/16; landscape = full sensor width, height=width×9/16. Neither is a crop of the
