@@ -418,7 +418,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun startRecording() {
         val s = _state.value
-        if (!s.hasPermission || s.isRecording) return
+        // Block a new take while a previous one is still finalizing (STOPPING): otherwise the old stop
+        // coroutine could null the NEW encoder surfaces / overwrite the recorder mid-finalize (rapid
+        // start/stop race -> corrupted or empty file).
+        if (!s.hasPermission || s.isRecording || s.recorderState == RecorderState.STOPPING) return
         viewModelScope.launch {
             val resolved = s.resolved
             val takeNumber = projectsRepo.nextTakeNumber(s.project)
@@ -616,6 +619,12 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     val free = takesRepo.freeBytes()
                     val secs = Bitrates.remainingSeconds(free, s.resolved.portrait, s.resolved.landscape, s.resolved.fps, c?.supportsHevc ?: false, !s.timelapseMode)
                     _state.update { it.copy(storageLabel = TimeFormat.storageDuration(secs)) }
+                    // Storage-exhaustion safety: finalize cleanly before the muxer runs out of space and
+                    // produces a corrupt MP4. Timelapse writes far less, so it is exempt.
+                    if (s.isRecording && !s.timelapseMode && secs <= 5) {
+                        stopRecording()
+                        _state.update { it.copy(cameraError = "Storage almost full — recording stopped and saved.") }
+                    }
                 }
                 delay(16)
             }

@@ -120,3 +120,20 @@ Camera2 (front, concurrent mode) ──SurfaceTexture(OES)─┤
 - Framework code compile-checked locally against AOSP android.jar (API 35).
 - CI (`.github/workflows/build.yml`): `assembleDebug` + `testDebugUnitTest`, APK artifact.
 - On-device smoke checklist: `docs/TESTING.md`.
+
+## Deep-audit additions (Iteration 13, 2026-12-02)
+
+- **Single-lens front routing**: the primary camera (front OR back) always feeds the main GL texture and
+  the back capture session (`isFront=false`); only the concurrent Front/Back secondary uses the front
+  texture/session. Front mirror + orientation are render-param concerns, not session-routing concerns.
+- **Render ticker threading**: `CameraViewModel.startTicker` runs on `Dispatchers.Default`; it writes
+  `RenderThread.params` (@Volatile) at ~60Hz but pushes UI StateFlow changes only when values change or on
+  a throttle (level ~12Hz, elapsed 1Hz, audio meter ~10Hz). Keeps Compose responsive during 4K recording.
+- **Manual focus**: `LensCapabilities.minFocusDistance` / `hasManualFocus`; `ManualState.focusMf` +
+  `focusProgress`; `FocusMapping.diopters` maps near(0)→far(1) onto [minFocusDistance..0]; applied in
+  `CameraEngine.applyManual` via `CONTROL_AF_MODE_OFF` + `LENS_FOCUS_DISTANCE`. AF↔MF only rebuilds the
+  repeating request (no session restart). Tap-to-focus shows a transient Compose `FocusRing`.
+- **Zoom tracker**: `ZoomModel.trackerFraction` = true 1/zoom (floored for visibility); GL draws a
+  proportional yellow rect + dark halo + crosshair; `ZoomTrackerFrame` (Compose) rounds the inset corners.
+- **Recording safety**: start blocked while STOPPING; automatic clean stop+save when estimated remaining
+  storage <= 5s (non-timelapse).

@@ -249,6 +249,32 @@ Proportions confirmed fixed (batch 9 viewport-clip). Framing tweaks only:
 - +3 EisMath tests = 99. Don't reintroduce: fixed ±15 roll ignoring margin; cover-clip with 0 headroom on
   exact axis; sampling FULL width without border guard.
 
+## Iteration 13 — deep engineering audit (2026-12-02), branch arena/d15cba90, 116 local tests
+Confirmed root causes + fixes (commits 6004626, 09f2dcc, 58398f6, +reliability/docs):
+1. **Front/mirror freeze**: single-lens front opened with isFront=true → frontSurface null (only set in
+   concurrent mode) → NO session → frozen preview. Fix: single-lens primary always isFront=false (feeds
+   backTex/backSession); front mirror/rotation stay in RenderParams. Mirror/flip now instant.
+2. **Manual dials unresponsive**: DialSlider pointerInput(enabled) captured STALE progress closure → drag
+   deltas added to frozen base. Fix: rememberUpdatedState(progress/onProgress). Also coalesce
+   CameraEngine.setManual (manualPending) so drags don't flood setRepeatingRequest.
+3. **Focus**: added LENS_INFO_MINIMUM_FOCUS_DISTANCE probe (hasManualFocus), ManualState.focusMf/
+   focusProgress, FocusMapping (diopters near0..far1), ManualDrawer Focus tab AF/MF + dial, engine
+   applyManual sets AF_MODE_OFF+LENS_FOCUS_DISTANCE for MF else CONTINUOUS_VIDEO; FocusRing overlay on tap.
+4. **4K UI lag**: ticker was on Main at 60Hz updating StateFlow every tick → constant recomposition. Fix:
+   ticker on Dispatchers.Default; UI pushes throttled (zoom on change, level ~12Hz, elapsed 1Hz, audio
+   ~10Hz). render.params @Volatile full-rate.
+5. **60fps**: chooseStreamSize fell back to 4:3@30 when no 4:3@60 → fake 60. Fix: fall back to 16:9@60
+   (1080p60/4k60) when fps>30 and no 4:3 candidate reaches rate. FormatSelection already gates unsupported.
+6. **Zoom tracker**: was 1/sqrt(zoom) box. Now ZoomModel.trackerFraction=1/zoom (floor .02, ceil .5) true
+   proportional + dark halo + crosshair + ZoomTrackerFrame rounded Compose overlay (matches GL geometry).
+7. **Reliability**: startRecording blocked while STOPPING (rapid start/stop race clobbering surfaces);
+   low-storage (<=5s) auto-stop+save (non-timelapse). displayCutoutPadding for notch safety.
+- Constraints kept: no new deps, single module, overlays Compose-only never recorded, hardware-gated
+  features never faked, cover-clip proportions untouched. Local harness re-bootstrapped (jdk4py + kotlin
+  jupyter fat-jar compiler + android.jar blob + JUnit shim). ui/ still CI-compiled only.
+- NOT device-verified here: front preview, dial feel, MF, 60fps metadata, 4K lag, tracker look — CI/unit
+  only; user device retest required (checklist in docs/TESTING.md).
+
 ## Domain Behavior Guardrails
 1. **[2026-12-01] Dual-format crop rule (ContentCam parity)**: portrait = full sensor height,
    width=height×9/16; landscape = full sensor width, height=width×9/16. Neither is a crop of the

@@ -2,13 +2,13 @@
 
 ## Automated (run on every push via `.github/workflows/build.yml`)
 - `:app:assembleDebug` — full Compose + Camera2 + GL + MediaCodec compile, APK artifact.
-- `:app:testDebugUnitTest` — 99 domain tests (crop geometry + center-crop aspect + exact UV cover-fit,
+- `:app:testDebugUnitTest` — 116 domain tests (crop geometry + center-crop aspect + exact UV cover-fit,
   zoom split, format fallbacks, bitrates/storage, white balance, EIS clamp + rate-independent damping,
   manual mapping, filenames, trim, time formatting, orientation + effective aspect rotation).
 
 ## Local sandbox verification (this environment)
 - Domain logic compiled + executed with a JDK (PyPI `jdk4py`) + Kotlin compiler (embedded in the
-  Kotlin Jupyter wheel) against a JUnit-compatible harness: **99/99 pass**.
+  Kotlin Jupyter wheel) against a JUnit-compatible harness: **116/116 pass**.
 - Framework code (`camera/`, `gl/`, `record/`, `data/TakeRepository`) compile-checked against AOSP
   `android.jar` (API 35). Caught + fixed a real API-name bug (`LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION`).
 - Compose UI cannot compile locally (androidx artifacts unreachable); CI is authoritative for it.
@@ -83,6 +83,20 @@ Run on a recent flagship (concurrent + 4K60 capable) AND a mid-range phone (fall
 - [ ] REGRESSION (batch 12, was black under stab): move/tilt the phone and enable horizon lock → no black
       borders or corners peek into preview or recording at any point; the frame stays slightly
       zoomed/clamped instead. 9:16 + 16:9 still show true squares (proportions unchanged).
+- [ ] REGRESSION (audit 13, was frozen): flip to front (or toggle Mirror front) → preview keeps running,
+      mirrored correctly; flip back → back preview live. Repeated toggling never freezes the preview.
+- [ ] REGRESSION (audit 13, was unresponsive): drag EV/Temp/Tint/ISO/Shutter/Blur dials → value tracks the
+      finger continuously AND the image visibly changes (exposure/WB/blur); switching tabs keeps values.
+- [ ] Focus (audit 13): Focus tab → AF continuous + tap shows amber ring + long-press locks AE/AF; MF (only
+      on capable lenses) near→∞ dial changes focus live; AF↔MF never freezes/restarts the preview.
+- [ ] 60fps (audit 13): on a 1080p60-capable phone select HD 60 → recorded file metadata reports ~60fps with
+      smooth playback (not duplicated 30); on incapable phones 60 is disabled with a reason.
+- [ ] 4K UI (audit 13): record 4K → dragging dials/zoom/layout stays responsive (no sustained UI lag);
+      recording frame rate unaffected.
+- [ ] Zoom tracker (audit 13): at 15/30/50/100x the yellow rect shrinks proportionally, stays visible with
+      dark halo + crosshair, rounded corners, no stretch; matches the actual zoomed region.
+- [ ] Reliability (audit 13): rapid start/stop never corrupts a file; recording auto-stops + saves when
+      storage is nearly full; pause/resume keeps A/V in sync.
 - [ ] REGRESSION (was jittery): pan the camera slowly → the live preview glides smoothly with no
       frame-to-frame jitter; hand shake is absorbed; intentional pans are followed (not fought).
 - [ ] Zoom to 15x → a crisp YELLOW target rectangle appears centered in the top-right wide-feed mini;

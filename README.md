@@ -13,7 +13,9 @@ Kotlin · Jetpack Compose (Material 3, dark-first) · Camera2 · OpenGL ES · Me
 - **100x zoom** — rotary dial + pinch + presets, hardware lens switching + digital crop, PiP
   wide-angle tracker past 15x, zoom-lock stabilization at 50x+.
 - **Stabilization** — hardware OIS/video-EIS + gyro-assisted software EIS + horizon lock.
-- **Pro manual controls** — EV, Temp, Tint, ISO, Shutter, cinematic Blur; tap-focus, AE/AF lock.
+- **Pro manual controls** — EV, Temp, Tint, ISO, Shutter, cinematic Blur; responsive pro dials.
+- **First-class focus** — continuous AF + tap-to-focus with a focus ring + long-press AE/AF lock, and
+  manual focus (near→∞) via `LENS_FOCUS_DISTANCE` on lenses that support it. AF↔MF never restarts preview.
 - **Pro HUD** — live RES/FPS pill, project folders, storage-time estimate, audio clip meter,
   thermal banner with automatic quality fallback, grid/crosshair/level overlays (never recorded).
 - **Front/Back** — concurrent dual-camera capture (where the phone supports it) composited as PiP.
@@ -25,7 +27,7 @@ Kotlin · Jetpack Compose (Material 3, dark-first) · Camera2 · OpenGL ES · Me
 Requires Android SDK 35 + JDK 17 (standard Android toolchain):
 ```bash
 ./gradlew :app:assembleDebug        # APK at app/build/outputs/apk/debug/
-./gradlew :app:testDebugUnitTest    # 76 domain unit tests
+./gradlew :app:testDebugUnitTest    # 116 domain unit tests
 ```
 CI (`.github/workflows/build.yml`) builds the APK and runs tests on every push, uploading both as
 artifacts. minSdk 29 (Android 10), targetSdk 35.
