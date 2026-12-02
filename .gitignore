@@ -10,4 +10,6 @@ captures/
 .cxx/
 *.keystore
 !debug.keystore
+# Reproducible release signing key (project demo key; see keystore/README.md).
+!keystore/twintake-release.keystore
 .kotlin/

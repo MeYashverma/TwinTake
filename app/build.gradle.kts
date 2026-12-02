@@ -17,11 +17,27 @@ android {
         vectorDrawables { useSupportLibrary = true }
     }
 
+    signingConfigs {
+        // Reproducible release signing so CI and every stable release use the SAME key (users can
+        // upgrade in place). This is a project demo key committed for build reproducibility; replace it
+        // with a private production keystore (via CI secrets) before publishing to a store.
+        create("release") {
+            storeFile = rootProject.file("keystore/twintake-release.keystore")
+            storePassword = "twintake-release"
+            keyAlias = "twintake"
+            keyPassword = "twintake-release"
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            // v1.0.0 stable: keep minification OFF so the release APK is byte-for-byte the verified
+            // code (no R8 stripping surprises on-device). Re-enable once a minified build is
+            // device-verified. Signed with the release key, non-debuggable, id com.twintake.camera.
+            isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName("release")
         }
         debug {
             applicationIdSuffix = ".debug"

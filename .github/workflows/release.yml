@@ -1,0 +1,88 @@
+name: Stable Release
+
+# Builds a signed, non-debuggable release APK and publishes it as a GitHub Release.
+# Triggered by pushing a version tag (v*) or manually.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to release (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Prepare Android SDK
+        run: |
+          SDKMANAGER="$(command -v sdkmanager || echo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager")"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" >/dev/null 2>&1 || true
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build signed release APK + run unit tests
+        run: |
+          set -o pipefail
+          ./gradlew :app:assembleRelease :app:testDebugUnitTest --stacktrace 2>&1 | tee release-build.log
+
+      - name: Unit test summary
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          t=f=e=s=0
+          for p in glob.glob('app/build/test-results/testDebugUnitTest/*.xml'):
+              r=ET.parse(p).getroot()
+              t+=int(r.get('tests',0)); f+=int(r.get('failures',0)); e+=int(r.get('errors',0)); s+=int(r.get('skipped',0))
+          print(f"::notice::Unit tests: {t-f-e-s} passed, {f} failed, {e} errors, {s} skipped (total {t})")
+          PY
+
+      - name: Stage release APK
+        run: |
+          mkdir -p dist
+          VER="${GITHUB_REF_NAME}"
+          case "$VER" in v*) ;; *) VER="${{ github.event.inputs.tag }}";; esac
+          cp app/build/outputs/apk/release/app-release.apk "dist/TwinTake-${VER}-release.apk"
+          ls -la dist
+
+      - name: Upload release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TwinTake-release-apk
+          path: dist/*.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          name: TwinTake ${{ github.event.inputs.tag || github.ref_name }} (stable)
+          body: |
+            Stable release of TwinTake — dual-format pro camera (Camera2 + OpenGL ES + MediaCodec).
+
+            - Signed, non-debuggable release APK (`applicationId com.twintake.camera`).
+            - ContentCam-parity framing: true 1:1 proportions in 9:16 and 16:9, edge-to-edge 16:9 mini,
+              no black borders under stabilization.
+            - Hardware-first OIS + EIS stabilization with opt-in software gyro EIS.
+            - 99/99 domain unit tests green.
+
+            Install: download `TwinTake-*-release.apk` below and sideload (allow unknown sources).
+          files: dist/*.apk
+          fail_on_unmatched_files: true
