@@ -31,7 +31,16 @@ class DualRecorder(
     private val landscapeTarget: OutputTarget?,
     private val timelapseSpeed: Int = 1,   // 1 = realtime; >1 = timelapse factor, audio off
     private val frontBack: Boolean = false, // true: second file is the front camera (also 9:16)
+    private val realtimeClock: Boolean = false, // sensor timestamps are boottime (REALTIME), not nanoTime
 ) : FrameClock {
+
+    /**
+     * The clock that matches the camera sensor timestamps. Video PTS is derived from sensor timestamps;
+     * audio must be stamped on the SAME clock or (audioNs - t0) goes negative on REALTIME devices and every
+     * audio sample is dropped (silent recordings). Pause/elapsed use it too so all bases agree.
+     */
+    private fun nowNs(): Long =
+        if (realtimeClock) android.os.SystemClock.elapsedRealtimeNanos() else System.nanoTime()
 
     private val audioEnabled = timelapseSpeed <= 1
     private val mime = if (hevc) "video/hevc" else "video/avc"
@@ -76,7 +85,7 @@ class DualRecorder(
 
             if (audioEnabled) {
                 val muxers = listOfNotNull(portraitMuxer, landscapeMuxer)
-                val capture = AudioCapture(muxers, ::audioPtsUs) { onLevel?.invoke(it) }
+                val capture = AudioCapture(muxers, ::audioPtsUs, { onLevel?.invoke(it) }, ::nowNs)
                 capture.onError = { onError?.invoke(it) }
                 if (capture.start()) {
                     audio = capture
@@ -125,22 +134,22 @@ class DualRecorder(
 
     fun pause() {
         if (state == RecorderState.RECORDING && timelapseSpeed <= 1) {
-            pauseStartNs = System.nanoTime()
+            pauseStartNs = nowNs()
             state = RecorderState.PAUSED
         }
     }
 
     fun resume() {
         if (state == RecorderState.PAUSED) {
-            pausedNs += System.nanoTime() - pauseStartNs
+            pausedNs += nowNs() - pauseStartNs
             state = RecorderState.RECORDING
         }
     }
 
     fun elapsedSeconds(): Long {
         if (t0Ns == 0L) return 0
-        val pausedNow = if (state == RecorderState.PAUSED) System.nanoTime() - pauseStartNs else 0
-        return ((System.nanoTime() - t0Ns - pausedNs - pausedNow) / 1_000_000_000L).coerceAtLeast(0)
+        val pausedNow = if (state == RecorderState.PAUSED) nowNs() - pauseStartNs else 0
+        return ((nowNs() - t0Ns - pausedNs - pausedNow) / 1_000_000_000L).coerceAtLeast(0)
     }
 
     /** Stops cleanly, finalizing both files. Blocks until encoders drain. */

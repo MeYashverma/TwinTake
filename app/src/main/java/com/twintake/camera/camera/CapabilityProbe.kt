@@ -29,6 +29,8 @@ data class LensCapabilities(
     val hasManualPostProcessing: Boolean,
     /** LENS_INFO_MINIMUM_FOCUS_DISTANCE in diopters; 0 = fixed-focus (no manual focus). */
     val minFocusDistance: Float,
+    /** SENSOR_INFO_TIMESTAMP_SOURCE == REALTIME: frame timestamps are boottime, not System.nanoTime. */
+    val timestampRealtime: Boolean,
     val isoRange: IntRange,
     val exposureRangeNs: LongRange,
     val aeCompStep: Float,
@@ -138,6 +140,8 @@ object CapabilityProbe {
         val flash = ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
 
         val minFocus = ch.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+        val tsSource = ch.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE)
+        val realtime = tsSource == CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
         val iso = ch.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
         val exp = ch.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
         val step = ch.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)
@@ -157,6 +161,7 @@ object CapabilityProbe {
             hasFlash = flash, hasOis = ois, hasVideoEis = eis, hasPreviewStabilization = previewStab,
             hasManualSensor = manualSensor, hasManualPostProcessing = manualPost,
             minFocusDistance = minFocus,
+            timestampRealtime = realtime,
             isoRange = (iso?.lower ?: 100)..(iso?.upper ?: 3200),
             exposureRangeNs = (exp?.lower ?: 1_000L)..(exp?.upper ?: 1_000_000_000L),
             aeCompStep = step?.toFloat() ?: (1f / 3f),
