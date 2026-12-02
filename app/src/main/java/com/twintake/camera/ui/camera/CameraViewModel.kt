@@ -3,7 +3,6 @@ package com.twintake.camera.ui.camera
 import android.app.Application
 import android.content.Context
 import android.view.OrientationEventListener
-import android.view.WindowManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.twintake.camera.TwinTakeApp
@@ -77,13 +76,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     private lateinit var thermal: ThermalMonitor
     private var recorder: DualRecorder? = null
     private var orientationListener: OrientationEventListener? = null
-    private val windowManager = app.getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
-    /** Current display rotation in degrees (0 for the portrait-locked camera activity). */
-    private fun displayRotationDeg(): Int {
-        @Suppress("DEPRECATION")
-        return windowManager.defaultDisplay.rotation * 90
-    }
+    // Orientation is gravity-referenced via the accelerometer quarterTurns (Iteration 24 A3). The display
+    // rotation is intentionally NOT read for the camera math: when the UI is unlocked it tracks the same
+    // physical rotation as quarterTurns, and adding both would double-rotate the preview/photo.
 
     private var tickerJob: Job? = null
     private var countdownJob: Job? = null
@@ -533,7 +529,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         val primaryFront = s.activeFacingFront && !s.activeFrontBack
         val sensorOrientation = (if (primaryFront) caps?.front?.sensorOrientation else caps?.back?.sensorOrientation) ?: 90
-        val rot = (CropGeometry.outputRotation(sensorOrientation, primaryFront, s.quarterTurns, displayRotationDeg()) + s.settings.rotationOffset) % 360
+        // Gravity-referenced rotation (A3): quarterTurns only, matching the preview the user tapped.
+        val rot = (CropGeometry.outputRotation(sensorOrientation, primaryFront, s.quarterTurns, 0) + s.settings.rotationOffset) % 360
         val sx: Float; val sy: Float
         when (rot) {
             90 -> { sx = ny; sy = 1f - nx }
@@ -774,10 +771,15 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 // Reserve crop headroom only when the software warp is actually applied.
                 val eisInset = if (useSoftwareEis) EisMath.margin(s.settings.horizonLock, ZoomModel.zoomLockActive(displayZoom, s.settings.zoomLock)) else 0f
                 val turns = s.quarterTurns
-                val displayRot = displayRotationDeg()
+                // Gravity-referenced orientation (Iteration 24 P2/A3): the accelerometer quarterTurns is the
+                // SINGLE source of physical device rotation. The display rotation is NOT added on top — when
+                // the UI is unlocked both track the same physical rotation, so summing them double-rotates
+                // (180° in landscape). Keeping the preview gravity-upright means the scene never appears
+                // tilted during a rotation; only the UI frame turns. gyro uses the same turns for horizon lock.
+                gyro.quarterTurns = turns
                 val sensorOrientation = lens?.sensorOrientation ?: 90
-                val rot = CropGeometry.outputRotation(sensorOrientation, primaryFront, turns, displayRot)
-                val frontRot = CropGeometry.outputRotation(c?.front?.sensorOrientation ?: 270, true, turns, displayRot)
+                val rot = CropGeometry.outputRotation(sensorOrientation, primaryFront, turns, 0)
+                val frontRot = CropGeometry.outputRotation(c?.front?.sensorOrientation ?: 270, true, turns, 0)
                 // Upright full-feed aspect for the guide-map window: sizing the overview to THIS aspect
                 // makes its cover-fit a no-op (full wide scene shown) and the tap->pan mapping exact,
                 // on every HAL (baked or not). Matches RenderThread.drawGuideMap's fullAspect.
@@ -826,9 +828,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                             zoom = displayZoom,
                             showPipTracker = tracker,
                             guideMapAspect = mapAspect,
-                            // Remap the gravity roll to the upright UI orientation so portrait AND
-                            // landscape read 0 when level (P6). Invalid near face-up/down.
-                            levelRollDeg = com.twintake.camera.domain.LevelMath.forDisplay(warp.levelRollDeg, turns, displayRot),
+                            // Remap the gravity roll to the upright preview frame so portrait AND
+                            // landscape read 0 when level (P6). Gravity-referenced via turns only (A3).
+                            // Invalid near face-up/down.
+                            levelRollDeg = com.twintake.camera.domain.LevelMath.forDisplay(warp.levelRollDeg, turns, 0),
                             levelValid = warp.levelValid,
                             elapsedSeconds = elapsed ?: it.elapsedSeconds,
                         )
@@ -909,7 +912,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             front = front,
             mirrorFront = s.settings.mirrorFront,
             quarterTurns = s.quarterTurns,
-            displayRotationDeg = displayRotationDeg(),
+            // Gravity-upright still (A3): quarterTurns is the single device-rotation source; the display
+            // rotation is not added (would double-rotate when the UI is unlocked). Matches the preview.
+            displayRotationDeg = 0,
             glScale = split.glCropScale,
             panX = if (trackerOn) GuideMap.clampPan(s.guidePanX, displayZoom) else 0f,
             panY = if (trackerOn) GuideMap.clampPan(s.guidePanY, displayZoom) else 0f,
