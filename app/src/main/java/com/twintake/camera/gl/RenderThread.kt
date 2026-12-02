@@ -179,26 +179,26 @@ class RenderThread {
 
             val pts = clock?.pts(ts)
             if (pts != null) {
-                portrait?.let { drawBack(it, prog, p.portraitCrop, p.rotationPortrait, p, pts, tracker = false) }
+                // 9:16 file: full upright frame clipped left/right to 9:16 (true squares, tall framing).
+                portrait?.let { drawCoverClip(it, prog, p, pts) }
                 if (frontReady) {
                     landscape?.let { drawFront(it, prog, p, pts) }
                 } else if (p.landscapeEnabled) {
-                    // 16:9 file: render the 9:16 main content into a 9:16 virtual viewport, clipped to the
-                    // 16:9 encoder surface -> true top/bottom center crop, squares stay square (WYSIWYG).
-                    landscape?.let { drawLandscapeCrop(it, prog, p, pts) }
+                    // 16:9 file: full upright frame clipped top/bottom to 16:9 (wide framing, WYSIWYG).
+                    landscape?.let { drawCoverClip(it, prog, p, pts) }
                 }
             }
             // Live previews (always, independent of recording AND of whether the landscape FILE is
             // enabled — the PiP/Split mini always shows the 16:9 crop so the layout never goes blank).
             // The zoom tracker rides on the main portrait view (A); the 16:9 / front mini (B) never
             // carries it, so the two never collide.
-            previewA?.let { drawBack(it, prog, p.portraitCrop, p.rotationPortrait, p, ts, tracker = p.trackerActive) }
+            // 9:16 main: full upright frame clipped left/right (never squeezed sideways); tracker rides here.
+            previewA?.let { drawCoverClip(it, prog, p, ts, tracker = p.trackerActive) }
             if (frontReady) {
                 previewB?.let { drawFront(it, prog, p, ts) }
             } else {
-                // Same guaranteed-undistorted 16:9 path as the encoder: 9:16 virtual viewport clipped to
-                // the 16:9 window. Squares stay perfect squares, identical proportions to the 9:16 main.
-                previewB?.let { drawLandscapeCrop(it, prog, p, ts) }
+                // 16:9 mini/Split: same guaranteed path, clipped top/bottom to the wide window.
+                previewB?.let { drawCoverClip(it, prog, p, ts) }
             }
         } catch (e: Exception) {
             onError?.invoke("Render error: ${e.message}")
@@ -208,50 +208,32 @@ class RenderThread {
         }
     }
 
-    /** Draw a back-camera crop filling the surface (the surface is shaped to the output aspect). */
-    private fun drawBack(win: WindowSurface, prog: FrameProgram, crop: CropGeometry.Rect,
-                         rotation: Int, p: RenderParams, pts: Long, tracker: Boolean) {
-        if (!win.makeCurrent()) return   // surface destroyed/resized -> skip this frame, never crash
-        GLES20.glViewport(0, 0, win.width, win.height)
-        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
-        GLES20.glClearColor(0f, 0f, 0f, 1f)
-        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-        // Exact center-crop UV scaling: compute the crop's SCREEN-space aspect using the effective
-        // on-screen rotation (shader + any ST-baked quarter-turn), then cover-fit it to the viewport so
-        // the image is never stretched/squashed — circles stay round in both 9:16 and 16:9.
-        val baked = Orientation.stHasBakedRotation(backMat)
-        val aspectRot = Orientation.aspectRotation(rotation, baked, p.rotationOffset)
-        val inputAspect = CropGeometry.screenAspect(crop, p.sensorW, p.sensorH, aspectRot)
-        val (uvX, uvY) = CropGeometry.coverUvScale(inputAspect, win.width.toFloat() / win.height.toFloat())
-        val tex = TexTransform.build(backMat, crop, rotation, p.glScale, p.eisDx, p.eisDy, p.rollDeg, p.mirror, p.eisInset, p.rotationOffset, uvX, uvY)
-        prog.draw(backTex, tex, 1f / p.sensorW, 1f / p.sensorH, p.sharpen, p.blur, false, 0f)
-        if (tracker) drawTracker(prog, win, p)
-        win.swap(pts)
-    }
-
     /**
-     * 16:9 landscape output (preview mini + Split box + encoder), GUARANTEED undistorted.
+     * Unified back-camera output for BOTH the 9:16 main/encoder and the 16:9 mini/Split/encoder —
+     * GUARANTEED undistorted (squares stay true squares in both), ContentCam-style framing.
      *
-     * Instead of computing a crop aspect (which mismatched the device and squeezed the image), this
-     * renders the FULL sensor frame upright (the camera's WIDE horizontal view — more left/right than the
-     * 9:16 crop, ContentCam-style) into a VIRTUAL viewport whose aspect matches that upright frame, then
-     * lets GL clip the overflow to the 16:9 window. Because the virtual viewport aspect == the content's
-     * actual upright aspect, the image is never stretched (squares stay squares); the clip just crops the
-     * longer axis. The upright aspect comes from screenAspect, which is reliable here because the 9:16
-     * main provably renders correct proportions with the same rotation. No UV scaling — viewport + clip.
+     * Renders the FULL sensor frame upright into a VIRTUAL viewport whose aspect matches that upright
+     * frame, then lets GL clip the overflow to the window. The window's own aspect decides the crop:
+     *  - 9:16 window (narrower than the upright frame) -> crops LEFT/RIGHT, keeps the full tall vertical
+     *    view (never squeezes the wide feed sideways).
+     *  - 16:9 window (wider) -> crops TOP/BOTTOM, keeps the full wide horizontal view.
+     * Because the virtual viewport aspect == the content's actual upright aspect, the image is never
+     * stretched; the clip only removes the longer axis. The upright aspect comes from screenAspect with
+     * the same rotation the proven 16:9 view uses. No UV scaling — viewport geometry + clipping. The
+     * overflow also means EIS warp/roll edges fall outside the window, so no black corners leak in.
      */
-    private fun drawLandscapeCrop(win: WindowSurface, prog: FrameProgram, p: RenderParams, pts: Long) {
+    private fun drawCoverClip(win: WindowSurface, prog: FrameProgram, p: RenderParams, pts: Long, tracker: Boolean = false) {
         if (!win.makeCurrent()) return
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         GLES20.glViewport(0, 0, win.width, win.height)
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-        // Upright full-frame aspect (w/h). Same rotation path as the proven 9:16 main.
+        // Upright full-frame aspect (w/h). Same rotation path as the proven 16:9 view.
         val baked = Orientation.stHasBakedRotation(backMat)
         val aspectRot = Orientation.aspectRotation(p.rotationPortrait, baked, p.rotationOffset)
         val fullAspect = CropGeometry.screenAspect(TexTransform.FULL, p.sensorW, p.sensorH, aspectRot)
         // "Cover" virtual viewport: match the content aspect and overflow the window on the longer axis,
-        // centered, so GL clips a true center crop (top/bottom for a tall frame, left/right for a wide one).
+        // centered, so GL clips a true center crop (left/right for 9:16, top/bottom for 16:9).
         val windowAspect = win.width.toFloat() / win.height.toFloat()
         val vw: Int
         val vh: Int
@@ -260,10 +242,11 @@ class RenderThread {
         val vx = (win.width - vw) / 2
         val vy = (win.height - vh) / 2
         GLES20.glViewport(vx, vy, vw, vh)
-        // Full frame, same rotation/zoom/EIS as the main (uvScale defaults to 1): the virtual viewport
-        // already matches the content aspect, so the wide view cannot be stretched.
+        // Full frame, same rotation/zoom/EIS (uvScale defaults to 1): the virtual viewport already matches
+        // the content aspect, so neither view can be stretched or squeezed.
         val tex = TexTransform.build(backMat, TexTransform.FULL, p.rotationPortrait, p.glScale, p.eisDx, p.eisDy, p.rollDeg, p.mirror, p.eisInset, p.rotationOffset)
         prog.draw(backTex, tex, 1f / p.sensorW, 1f / p.sensorH, p.sharpen, p.blur, false, 0f)
+        if (tracker) drawTracker(prog, win, p)
         win.swap(pts)
     }
 

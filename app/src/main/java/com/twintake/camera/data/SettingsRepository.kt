@@ -21,6 +21,10 @@ data class AppSettings(
     val saveToGallery: Boolean = true,
     val stabilization: Boolean = true,
     val ultraStabilization: Boolean = false,
+    /** Extra software gyro EIS on top of hardware stabilization. Off by default so the device's built-in
+     *  OIS + EIS runs cleanly (rock-steady, no custom-gyro jitter). Auto-used as a fallback when the lens
+     *  has no hardware video/preview stabilization. */
+    val softwareEis: Boolean = false,
     val audioMeter: Boolean = true,
     val mirrorFront: Boolean = true,
     val keepManualControls: Boolean = false,
@@ -56,6 +60,7 @@ class SettingsRepository(private val context: Context) {
         val gallery = booleanPreferencesKey("gallery")
         val stab = booleanPreferencesKey("stab")
         val ultraStab = booleanPreferencesKey("ultra_stab")
+        val softwareEis = booleanPreferencesKey("software_eis")
         val meter = booleanPreferencesKey("meter")
         val mirror = booleanPreferencesKey("mirror")
         val keepManual = booleanPreferencesKey("keep_manual")
@@ -97,6 +102,7 @@ class SettingsRepository(private val context: Context) {
             p[Keys.gallery] = next.saveToGallery
             p[Keys.stab] = next.stabilization
             p[Keys.ultraStab] = next.ultraStabilization
+            p[Keys.softwareEis] = next.softwareEis
             p[Keys.meter] = next.audioMeter
             p[Keys.mirror] = next.mirrorFront
             p[Keys.keepManual] = next.keepManualControls
@@ -134,6 +140,7 @@ class SettingsRepository(private val context: Context) {
             saveToGallery = p[Keys.gallery] ?: true,
             stabilization = p[Keys.stab] ?: true,
             ultraStabilization = p[Keys.ultraStab] ?: false,
+            softwareEis = p[Keys.softwareEis] ?: false,
             audioMeter = p[Keys.meter] ?: true,
             mirrorFront = p[Keys.mirror] ?: true,
             keepManualControls = p[Keys.keepManual] ?: false,

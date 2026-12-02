@@ -532,20 +532,26 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     lastHardwareZoom = split.hardware
                 }
                 val warp = if (::gyro.isInitialized) gyro.warp else com.twintake.camera.camera.EisWarp()
-                // Light render-side low-pass of the warp removes sensor-noise jitter frame-to-frame while
-                // leaving steady pans untouched (a constant offset passes through), so the live preview
-                // feels smooth and steady rather than jittery.
-                val wA = EisMath.alphaForDt(0.016f, EisMath.OUTPUT_SMOOTH_TAU)
-                smoothWarpDx += (warp.dx - smoothWarpDx) * wA
-                smoothWarpDy += (warp.dy - smoothWarpDy) * wA
-                smoothWarpRoll += (warp.rollDeg - smoothWarpRoll) * wA
                 gyro.totalZoom = displayZoom
                 gyro.ultra = s.settings.ultraStabilization
                 gyro.horizonLock = s.settings.horizonLock
                 gyro.zoomLock = s.settings.zoomLock
-                // Reserve crop headroom for the EIS warp / horizon roll so edges never show.
-                val eisActive = s.settings.stabilization && ::gyro.isInitialized && gyro.available
-                val eisInset = if (eisActive) EisMath.margin(s.settings.horizonLock, ZoomModel.zoomLockActive(displayZoom, s.settings.zoomLock)) else 0f
+                // Rely CLEANLY on the device's hardware OIS + video/preview EIS by default. The custom gyro
+                // warp is applied only when the user opts in (softwareEis) OR the lens has no hardware
+                // video/preview stabilization (fallback). This stops custom offsets from lagging the frames
+                // or fighting hardware stab (the source of micro-jitter and roll-induced black corners).
+                val hwEis = lens?.hasVideoEis == true || lens?.hasPreviewStabilization == true
+                val useSoftwareEis = s.settings.stabilization && ::gyro.isInitialized && gyro.available &&
+                    (s.settings.softwareEis || !hwEis)
+                gyro.enabled = useSoftwareEis
+                // Light render-side low-pass removes residual sensor-noise jitter; targets are zero when
+                // hardware-only so the warp settles to nothing (rock-steady hardware preview).
+                val wA = EisMath.alphaForDt(0.016f, EisMath.OUTPUT_SMOOTH_TAU)
+                smoothWarpDx += ((if (useSoftwareEis) warp.dx else 0f) - smoothWarpDx) * wA
+                smoothWarpDy += ((if (useSoftwareEis) warp.dy else 0f) - smoothWarpDy) * wA
+                smoothWarpRoll += ((if (useSoftwareEis) warp.rollDeg else 0f) - smoothWarpRoll) * wA
+                // Reserve crop headroom only when the software warp is actually applied.
+                val eisInset = if (useSoftwareEis) EisMath.margin(s.settings.horizonLock, ZoomModel.zoomLockActive(displayZoom, s.settings.zoomLock)) else 0f
                 val turns = s.quarterTurns
                 val displayRot = displayRotationDeg()
                 val sensorOrientation = lens?.sensorOrientation ?: 90

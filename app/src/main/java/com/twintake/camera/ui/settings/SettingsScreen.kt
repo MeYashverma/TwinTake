@@ -51,6 +51,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
             SwitchRow("Save to Gallery", settings.saveToGallery) { v -> viewModel.update { it.copy(saveToGallery = v) } }
             SwitchRow("Stabilisation", settings.stabilization) { v -> viewModel.update { it.copy(stabilization = v) } }
             SwitchRow("Ultra stabilisation (stronger gyro EIS)", settings.ultraStabilization) { v -> viewModel.update { it.copy(ultraStabilization = v) } }
+            SwitchRow("Software gyro EIS (extra; off = hardware only)", settings.softwareEis) { v -> viewModel.update { it.copy(softwareEis = v) } }
             SwitchRow("Audio level meter", settings.audioMeter) { v -> viewModel.update { it.copy(audioMeter = v) } }
             SwitchRow("Mirror front camera", settings.mirrorFront) { v -> viewModel.update { it.copy(mirrorFront = v) } }
             SwitchRow("Keep manual controls between sessions", settings.keepManualControls) { v -> viewModel.update { it.copy(keepManualControls = v) } }

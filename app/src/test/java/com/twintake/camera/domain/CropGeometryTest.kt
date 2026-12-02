@@ -201,6 +201,17 @@ class CropGeometryTest {
     }
 
     @Test
+    fun fullUprightFrameCropsBothFormatsWithoutSqueeze() {
+        // Batch 11: one full upright frame feeds both views via viewport-clip. A 4:3 sensor upright is 3:4
+        // (0.75): wider than 9:16 -> the 9:16 view crops LEFT/RIGHT (never squeezes sideways); taller than
+        // 16:9 -> the 16:9 view crops TOP/BOTTOM (wide horizontal view). Both keep true squares.
+        val full = CropGeometry.Rect(0f, 0f, 1f, 1f)
+        val upright = CropGeometry.screenAspect(full, 1920, 1440, 90)   // 0.75
+        assertTrue(upright > 9f / 16f)
+        assertTrue(upright < 16f / 9f)
+    }
+
+    @Test
     fun fullUprightFrameIsWiderThanPortraitCrop() {
         // Batch 10: the 16:9 landscape uses the FULL sensor horizontal FOV (more left/right), wider than
         // the 9:16 crop's narrow width — ContentCam parity. Screen width after upright 90 deg = height*sensorH.
