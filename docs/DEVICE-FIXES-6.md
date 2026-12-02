@@ -99,6 +99,21 @@ EGLSurface on that thread.
   dismissed** (the file is deleted on dismiss), so the app can't re-crash before the user reads/copies
   the report. This makes on-device debugging possible without ADB.
 
+### Follow-up (commit `32962fa`) — the catcher's first catch: gyro `SecurityException`
+
+The crash dialog surfaced a `SecurityException` from `GyroStabilizer.start()` (the
+`sensorManager.registerListener(..., SENSOR_DELAY_FASTEST, ...)` call): on **API 31+**, sampling sensors
+faster than 200 Hz requires the **`HIGH_SAMPLING_RATE_SENSORS`** permission, and it wasn't declared. The
+exception escaped `gyro.start()` → `openCamera()` on the main thread. Fixed two ways:
+
+1. **Manifest** now declares `android.permission.HIGH_SAMPLING_RATE_SENSORS` — a *normal* (install-time)
+   permission: no runtime prompt, ignored on API < 31.
+2. **`GyroStabilizer.registerSafe()`** — each registration tries `SENSOR_DELAY_FASTEST`, and on
+   `SecurityException` falls back to **`SENSOR_DELAY_GAME` (~50 Hz)**, which needs no special permission
+   and is ample for EIS (the rate-independent `alphaForDt` smoothing adapts to the lower sample rate
+   automatically). The fallback itself is `runCatching`-wrapped, so `start()` can **never** throw into
+   `openCamera()` — worst case a sensor is skipped and EIS degrades gracefully.
+
 ---
 
 ## Tests & verification

@@ -78,6 +78,9 @@ Run on a recent flagship (concurrent + 4K60 capable) AND a mid-range phone (fall
 - [ ] If any crash recurs: relaunch → a dialog shows the saved stack trace; **Copy** puts it on the
       clipboard; **Dismiss** deletes the file and resumes the camera (init is held until dismissed).
 - [ ] Gyro-heavy shake does not jank the UI (sensor events run on a dedicated thread, not main).
+- [ ] REGRESSION (was SecurityException at GyroStabilizer.start): launch + stabilize on Android 12+ →
+      no crash; HIGH_SAMPLING_RATE_SENSORS is declared, and if a ROM denies high-rate sampling the gyro
+      falls back to SENSOR_DELAY_GAME (~50 Hz) with EIS still visibly working.
 
 ### Zoom (batch 5 — compact bar + tracker placement)
 - [ ] Dial + pinch + presets smoothly reach 100x via CONTROL_ZOOM_RATIO (SCALER_CROP_REGION on <API30).

@@ -154,6 +154,12 @@ on the GL thread) + `updateTexImage()` running with a destroyed preview window s
    (file deleted on dismiss) so it can't re-crash before the user copies the trace.
 - **Don't reintroduce**: `check()`/throw in WindowSurface/EglCore window paths; window creation outside
   try/catch on GL thread; leaving a preview window current between frames; hardcoded FPS/stab values.
+7. **[2026-12-01] Gyro SecurityException follow-up (commit 32962fa, CI 46829025580)** — crash dialog caught
+   `registerListener(SENSOR_DELAY_FASTEST)` throwing SecurityException: API 31+ needs
+   `HIGH_SAMPLING_RATE_SENSORS` (normal/install-time) for >200 Hz. Manifest now declares it;
+   `GyroStabilizer.registerSafe()` try FASTEST -> catch SecurityException -> SENSOR_DELAY_GAME (~50 Hz,
+   runCatching-wrapped) so start() can never throw into openCamera(). alphaForDt is rate-independent, so
+   GAME-rate EIS still works. Never register FASTEST without the permission + fallback.
 
 ## Domain Behavior Guardrails
 1. **[2026-12-01] Dual-format crop rule (ContentCam parity)**: portrait = full sensor height,
