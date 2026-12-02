@@ -131,6 +131,30 @@
    uses it instead of Range(fps,fps). GL paced by onFrameAvailable + eglPresentationTime = ST timestamp
    (preview) / clock-mapped PTS (encoder).
 
+## Iteration 6 — launch-crash fix (2026-12-01), CI 46827430050, 86 tests, commit b7239ea
+Crash ~1s after launch at camera preview + GL init. Root cause: uncaught `check()` IllegalStateException
+in WindowSurface/EglCore when Compose SurfaceViews settle/recreate (window creation was outside try/catch
+on the GL thread) + `updateTexImage()` running with a destroyed preview window still current (native crash).
+1. **GL never throws**: WindowSurface ctor yields EGL_NO_SURFACE if !surface.isValid; `isValid` = EGL window
+   alive && surface.isValid; `makeCurrent():Boolean` (re-query dims, >0 required); `swap` try/catch; release
+   runCatching. EglCore.createWindowSurface returns EGL_NO_SURFACE (no check); makeCurrent():Boolean;
+   `makePbufferCurrent()`. RenderThread `safeWindow()` at EVERY window-creation site; drawBack/drawFront
+   `if(!win.makeCurrent()) return`; drawFrame makes pbuffer current BEFORE updateTexImage (back+front
+   runCatching) and restores pbuffer in finally. Single EGLContext + one input ST/camera, sequential outputs.
+2. **Camera2 guards**: open() whole body try/catch -> onError + needsReopen; lockFps early-return if
+   aeFpsRanges empty + runCatching; applyStabilization sets ONLY advertised values (canEis=hasVideoEis||
+   hasPreviewStabilization; hasOis) inside try/catch -> template defaults. OFF writes VIDEO_OFF only if
+   canEis, OIS_OFF only if hasOis. ON: PREVIEW_STAB(API33+) > VIDEO_ON(+OIS_ON iff hasOis) > OIS_ON alone.
+3. **Gyro/permissions**: gyro+RV on dedicated TwinTake-Gyro HandlerThread (not main), warp @Volatile,
+   null-sensor ?.let. CameraEngine.open checks CAMERA; CameraViewModel.openCamera hard-gates CAMERA+RECORD_AUDIO.
+   render.start() is a permission-free pbuffer warm-up inside try/catch (can't crash).
+4. **Crash catcher**: TwinTakeApp.onCreate installs Thread.setDefaultUncaughtExceptionHandler FIRST ->
+   filesDir/last_crash.txt (trace+device+version), delegates to system handler; probeCapabilities wrapped.
+   MainActivity next-launch AlertDialog (scrollable monospace) + Copy; camera init HELD until dismissed
+   (file deleted on dismiss) so it can't re-crash before the user copies the trace.
+- **Don't reintroduce**: `check()`/throw in WindowSurface/EglCore window paths; window creation outside
+  try/catch on GL thread; leaving a preview window current between frames; hardcoded FPS/stab values.
+
 ## Domain Behavior Guardrails
 1. **[2026-12-01] Dual-format crop rule (ContentCam parity)**: portrait = full sensor height,
    width=height×9/16; landscape = full sensor width, height=width×9/16. Neither is a crop of the

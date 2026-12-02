@@ -68,6 +68,17 @@ Run on a recent flagship (concurrent + 4K60 capable) AND a mid-range phone (fall
 - [ ] Zoom / manual / tap-focus during teardown never throw (guarded setRepeatingRequest).
 - [ ] Cold launch does not double-open the camera (resume only re-opens after a pause/drop).
 
+### Launch stability / crash recovery (batch 6 — was crashing ~1s after launch)
+- [ ] REGRESSION: cold launch → preview appears and STAYS UP past the 1-second mark (no bounce to the
+      home screen). This was the reported crash at camera preview + OpenGL init.
+- [ ] Rapidly toggle PiP ↔ Split and rotate/resize the window → no crash, no black frames (EGL windows
+      recreate cleanly; a destroyed surface skips a frame instead of throwing).
+- [ ] Start/stop recording in each layout → no crash; both files save and finalize.
+- [ ] Deny camera permission → plain "Camera permission needed" message, no SecurityException crash.
+- [ ] If any crash recurs: relaunch → a dialog shows the saved stack trace; **Copy** puts it on the
+      clipboard; **Dismiss** deletes the file and resumes the camera (init is held until dismissed).
+- [ ] Gyro-heavy shake does not jank the UI (sensor events run on a dedicated thread, not main).
+
 ### Zoom (batch 5 — compact bar + tracker placement)
 - [ ] Dial + pinch + presets smoothly reach 100x via CONTROL_ZOOM_RATIO (SCALER_CROP_REGION on <API30).
 - [ ] Remaining-time text ("14h 10 min left") sits cleanly ABOVE the zoom pills — no overlap with ticks.
