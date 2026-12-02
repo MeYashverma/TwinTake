@@ -2,13 +2,13 @@
 
 ## Automated (run on every push via `.github/workflows/build.yml`)
 - `:app:assembleDebug` — full Compose + Camera2 + GL + MediaCodec compile, APK artifact.
-- `:app:testDebugUnitTest` — 95 domain tests (crop geometry + center-crop aspect + exact UV cover-fit,
+- `:app:testDebugUnitTest` — 96 domain tests (crop geometry + center-crop aspect + exact UV cover-fit,
   zoom split, format fallbacks, bitrates/storage, white balance, EIS clamp + rate-independent damping,
   manual mapping, filenames, trim, time formatting, orientation + effective aspect rotation).
 
 ## Local sandbox verification (this environment)
 - Domain logic compiled + executed with a JDK (PyPI `jdk4py`) + Kotlin compiler (embedded in the
-  Kotlin Jupyter wheel) against a JUnit-compatible harness: **95/95 pass**.
+  Kotlin Jupyter wheel) against a JUnit-compatible harness: **96/96 pass**.
 - Framework code (`camera/`, `gl/`, `record/`, `data/TakeRepository`) compile-checked against AOSP
   `android.jar` (API 35). Caught + fixed a real API-name bug (`LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION`).
 - Compose UI cannot compile locally (androidx artifacts unreachable); CI is authoritative for it.
@@ -71,6 +71,12 @@ Run on a recent flagship (concurrent + 4K60 capable) AND a mid-range phone (fall
       (full horizontal sensor view, ContentCam-style), NOT zoomed-in — squares still true squares.
 - [ ] Split View (batch 10): the top 9:16 box is taller/larger, filling the space above a full-width 16:9
       bottom box (no empty gap), matching ContentCam's split layout.
+- [ ] REGRESSION (batch 11, was squeezed sideways): on a WIDE rectangular grid the 9:16 main shows it WIDE
+      with true square cells (left/right cropped, never compressed horizontally). Both 9:16 and 16:9 keep
+      true squares; NO weird black corners in either view.
+- [ ] REGRESSION (batch 11, was jittery): hold/move the phone → preview is rock-steady with NO micro-jitter
+      (hardware OIS+EIS by default). Settings → "Software gyro EIS" is OFF by default; turning it on adds
+      software smoothing. On a lens without hardware EIS the software fallback engages automatically.
 - [ ] REGRESSION (was jittery): pan the camera slowly → the live preview glides smoothly with no
       frame-to-frame jitter; hand shake is absorbed; intentional pans are followed (not fought).
 - [ ] Zoom to 15x → a crisp YELLOW target rectangle appears centered in the top-right wide-feed mini;

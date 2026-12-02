@@ -218,6 +218,21 @@ Proportions confirmed fixed (batch 9 viewport-clip). Framing tweaks only:
    remaining height (topH=availH-botH, topW=topH*9/16 clamp stageW). Taller top, no empty space.
 - **Don't reintroduce**: cropping 16:9 from inside the 9:16 width (zoomed-in look); top=0.60 fixed fraction.
 
+## Iteration 11 — no squeeze either view + hardware-first stab (2026-12-01), CI 46848620422, 96 tests, commit 3a392ab
+1. **Unified drawCoverClip** for 9:16 main/encoder AND 16:9 mini/Split/encoder (removed drawBack/UV-scale).
+   FULL upright frame -> virtual viewport matched to screenAspect(FULL,aspectRot) -> GL clips overflow.
+   Window aspect decides crop: 9:16 (narrower) crops LEFT/RIGHT (full tall vertical, never squeezes wide
+   feed sideways); 16:9 (wider) crops TOP/BOTTOM (full wide horizontal). Squares true in BOTH. Overflow
+   clip keeps EIS edges outside window -> no black corners. tracker param draws on main only.
+2. **Hardware-first stabilization**: new AppSettings.softwareEis (default false, key software_eis) +
+   Settings SwitchRow. VM ticker: hwEis = lens.hasVideoEis||hasPreviewStabilization; useSoftwareEis =
+   stabilization && gyro.available && (softwareEis || !hwEis). gyro.enabled=useSoftwareEis; warp targets
+   0 when hardware-only; eisInset 0 then. Hardware VIDEO/OIS still follows master stabilization toggle.
+   Default = hardware OIS+EIS only (rock-steady, no custom-gyro jitter/fighting/black-corner roll).
+   Software gyro is opt-in or auto-fallback when no hw EIS. OUTPUT_SMOOTH_TAU low-pass kept for software.
+- **Don't reintroduce**: drawBack/coverUvScale for back outputs; custom gyro warp on by default alongside
+  hardware EIS; 9:16 squeezing the wide feed instead of left/right crop.
+
 ## Domain Behavior Guardrails
 1. **[2026-12-01] Dual-format crop rule (ContentCam parity)**: portrait = full sensor height,
    width=height×9/16; landscape = full sensor width, height=width×9/16. Neither is a crop of the
