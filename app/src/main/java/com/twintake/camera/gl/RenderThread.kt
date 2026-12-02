@@ -36,6 +36,10 @@ class RenderThread {
     // Iter20: one-shot encode-geometry diagnostic (stream dims, rotation, upright aspect, encoder px)
     // so a device log can confirm the recording is full-res and undistorted without guessing.
     private var encGeomLogged = false
+    // Iteration 24 fix: log the cover geometry whenever the upright rotation changes, so a device log
+    // can confirm the preview/encoder rotation tracks the display and the viewport aspect matches the
+    // upright content (no squeeze). Tag TwinTakeOrient.
+    private var lastCoverRotLogged = -1
 
     private var backTex = 0
     private var backSt: SurfaceTexture? = null
@@ -83,6 +87,10 @@ class RenderThread {
     /** Main preview window aspect (w/h), captured each frame so the guide-map rectangle uses the exact
      *  primary crop geometry. */
     @Volatile private var mainAspect = 9f / 16f
+    /** Actual front input-buffer dimensions (Iteration 24 A5). The front cover geometry uses these, not a
+     *  hardcoded 1280×720, so any front stream size keeps correct proportions (no squeeze). */
+    @Volatile private var frontW = 1280
+    @Volatile private var frontH = 720
     // Corner radii (window pixels) for the rounded floating windows, set by the Compose layout so the
     // GL content rounding matches the Compose border stroke exactly (P3). 0 = square (no rounding).
     @Volatile private var miniRadiusPx = 0f
@@ -127,15 +135,16 @@ class RenderThread {
         if (::handler.isInitialized) handler.post { backSt?.setDefaultBufferSize(w, h) }
     }
 
-    fun frontInputSurface(): Surface? {
+    fun frontInputSurface(w: Int = 1280, h: Int = 720): Surface? {
         if (!::handler.isInitialized) return null
+        frontW = w; frontH = h
         val latch = CountDownLatch(1)
         handler.post {
             try {
                 if (frontSt == null) {
                     frontTex = GlUtil.createOesTexture()
                     frontSt = SurfaceTexture(frontTex).apply {
-                        setDefaultBufferSize(1280, 720)
+                        setDefaultBufferSize(w, h)
                         setOnFrameAvailableListener({ scheduleDraw() }, handler)
                     }
                     frontSurface = Surface(frontSt)
@@ -397,17 +406,26 @@ class RenderThread {
         val vx = (win.width - vw) / 2
         val vy = (win.height - vh) / 2
         GLES20.glViewport(vx, vy, vw, vh)
+        if (p.rotationPortrait != lastCoverRotLogged) {
+            lastCoverRotLogged = p.rotationPortrait
+            android.util.Log.i(
+                "TwinTakeOrient",
+                "cover rot=${p.rotationPortrait} aspectRot=$aspectRot fullAspect=$fullAspect " +
+                    "win=${win.width}x${win.height} viewport=${vw}x${vh} roll=${p.rollDeg} baked=$baked",
+            )
+        }
         // Full frame, same rotation/zoom/EIS (uvScale defaults to 1): the virtual viewport already matches
         // the content aspect, so neither view can be stretched or squeezed. guardInset also hides the
         // sensor's border columns/rows so the 16:9 mini fills its rounded box edge-to-edge.
         // Intentional crop pan (tap-to-recenter, P2): convert the upright-space offset to sensor space
         // via the shader rotation and add it to the EIS warp. Applied to preview AND encoders (WYSIWYG).
-        val shaderRot = Orientation.appliedRotation(p.rotationPortrait, baked, p.rotationOffset)
+        val shaderRot = Orientation.appliedRotation(p.rotationPortrait, baked, p.rotationOffset, p.sensorOrientation)
         val th = Math.toRadians(shaderRot.toDouble())
         val pc = kotlin.math.cos(th).toFloat(); val ps = kotlin.math.sin(th).toFloat()
         val warpX = p.eisDx + (pc * p.panX - ps * p.panY)
         val warpY = p.eisDy + (ps * p.panX + pc * p.panY)
-        val tex = TexTransform.build(backMat, TexTransform.FULL, p.rotationPortrait, p.glScale, warpX, warpY, p.rollDeg, p.mirror, guardInset, p.rotationOffset)
+        // Horizon roll is applied in screen-pixel space using the cover viewport aspect (isotropic, P1).
+        val tex = TexTransform.build(backMat, TexTransform.FULL, p.rotationPortrait, p.glScale, warpX, warpY, p.rollDeg, p.mirror, guardInset, p.rotationOffset, outputAspect = vw.toFloat() / vh.toFloat(), sensorOrientation = p.sensorOrientation)
         prog.draw(backTex, tex, 1f / p.sensorW, 1f / p.sensorH, p.sharpen, p.blur, rounded, radiusPx, win.width.toFloat(), win.height.toFloat())
         win.swap(pts)
     }
@@ -426,15 +444,16 @@ class RenderThread {
         // overflow to the window -> a true center crop that is never squeezed (squares stay squares).
         val baked = Orientation.stHasBakedRotation(frontMat)
         val aspectRot = Orientation.aspectRotation(p.frontRotation, baked, p.rotationOffset)
-        val fullAspect = CropGeometry.screenAspect(TexTransform.FULL, 1280, 720, aspectRot)
+        val fw = frontW; val fh = frontH
+        val fullAspect = CropGeometry.screenAspect(TexTransform.FULL, fw, fh, aspectRot)
         val windowAspect = win.width.toFloat() / win.height.toFloat()
         var vw: Int
         var vh: Int
         if (fullAspect < windowAspect) { vw = win.width; vh = (vw / fullAspect).toInt().coerceAtLeast(win.height) }
         else { vh = win.height; vw = (vh * fullAspect).toInt().coerceAtLeast(win.width) }
         GLES20.glViewport((win.width - vw) / 2, (win.height - vh) / 2, vw, vh)
-        val tex = TexTransform.build(frontMat, TexTransform.FULL, p.frontRotation, 1f, 0f, 0f, 0f, p.frontMirror, 0f, p.rotationOffset)
-        prog.draw(frontTex, tex, 1f / 1280f, 1f / 720f, 0f, 0f, rounded, radiusPx, win.width.toFloat(), win.height.toFloat())
+        val tex = TexTransform.build(frontMat, TexTransform.FULL, p.frontRotation, 1f, 0f, 0f, 0f, p.frontMirror, 0f, p.rotationOffset, outputAspect = vw.toFloat() / vh.toFloat(), sensorOrientation = p.frontSensorOrientation)
+        prog.draw(frontTex, tex, 1f / fw, 1f / fh, 0f, 0f, rounded, radiusPx, win.width.toFloat(), win.height.toFloat())
         win.swap(pts)
     }
 
@@ -457,12 +476,12 @@ class RenderThread {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         val baked = Orientation.stHasBakedRotation(backMat)
         val aspectRot = Orientation.aspectRotation(p.rotationPortrait, baked, p.rotationOffset)
-        val shaderRot = Orientation.appliedRotation(p.rotationPortrait, baked, p.rotationOffset)
+        val shaderRot = Orientation.appliedRotation(p.rotationPortrait, baked, p.rotationOffset, p.sensorOrientation)
         val fullAspect = CropGeometry.screenAspect(TexTransform.FULL, p.sensorW, p.sensorH, aspectRot)
         val overviewAspect = win.width.toFloat() / win.height.toFloat()
         // Wide overview: full feed, no zoom/warp/pan, cover-fit to this window (never distorted).
         val (uvX, uvY) = CropGeometry.coverUvScale(fullAspect, overviewAspect)
-        val wide = TexTransform.build(backMat, TexTransform.FULL, p.rotationPortrait, 1f, 0f, 0f, 0f, p.mirror, 0f, p.rotationOffset, uvX, uvY)
+        val wide = TexTransform.build(backMat, TexTransform.FULL, p.rotationPortrait, 1f, 0f, 0f, 0f, p.mirror, 0f, p.rotationOffset, uvX, uvY, sensorOrientation = p.sensorOrientation)
         prog.draw(backTex, wide, 1f / p.sensorW, 1f / p.sensorH, 0f, 0f, rounded, mapRadiusPx, win.width.toFloat(), win.height.toFloat())
         // Effective primary crop, using the SAME parameters as drawCoverClip (incl. pan + EIS warp).
         val guardInset = maxOf(p.eisInset, EisMath.EDGE_GUARD_INSET)

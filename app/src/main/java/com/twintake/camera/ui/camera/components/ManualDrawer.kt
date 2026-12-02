@@ -52,6 +52,7 @@ fun ManualDrawer(
     onChange: ((ManualState) -> ManualState) -> Unit,
     onReset: () -> Unit,
     modifier: Modifier = Modifier,
+    manualOverride: ManualState? = null,
 ) {
     var active by remember { mutableStateOf(ManualTab.EV) }
     AnimatedVisibility(visible = state.manualDrawerOpen) {
@@ -89,7 +90,7 @@ fun ManualDrawer(
                 )
             }
 
-            val m = state.manual
+            val m = manualOverride ?: state.manual
             when (active) {
                 ManualTab.EV -> DialSlider("EV", ManualMapping.formatEv(m.ev), (m.ev + 3f) / 6f,
                     { p -> onChange { it.copy(ev = (p * 6f - 3f).coerceIn(-3f, 3f)) } })

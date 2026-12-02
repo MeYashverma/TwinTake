@@ -50,6 +50,9 @@ class GyroStabilizer(context: Context) : SensorEventListener {
     @Volatile var totalZoom = 1f
     @Volatile var zoomLock = false
     @Volatile var ultra = false
+    /** Physical device quarter-turns (0..3, accelerometer). Remaps the gravity roll to the preview frame
+     *  so horizon lock reads 0 when level in BOTH portrait and landscape (Iteration 24 P2). */
+    @Volatile var quarterTurns = 0
 
     // Rotation-vector (absolute, drift-free) state for the translational warp + horizon/level.
     private val rotationMatrix = FloatArray(9)
@@ -58,7 +61,6 @@ class GyroStabilizer(context: Context) : SensorEventListener {
     private var currentPitch = 0f
     private var smoothAz = 0f
     private var smoothPitch = 0f
-    private var absRollDeg = 0f
     private var rvInit = false
     private var lastRvNs = 0L
     // Dedicated horizontal-level roll from the gravity projection (independent of the EIS warp).
@@ -142,10 +144,12 @@ class GyroStabilizer(context: Context) : SensorEventListener {
 
     private fun onRotation(event: SensorEvent) {
         SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
+        // Azimuth/pitch drive the translational warp. orientation[2] (getOrientation roll) is deliberately
+        // NOT used: it is gimbal-degenerate near vertical pitch. Horizon/level use the gravity projection
+        // below (LevelMath.rollFromRotationMatrix), which is robust at every pitch (Iteration 24 P1).
         SensorManager.getOrientation(rotationMatrix, orientation)
         val az = orientation[0]
         val pitch = orientation[1]
-        absRollDeg = Math.toDegrees(orientation[2].toDouble()).toFloat()
         currentAz = az
         currentPitch = pitch
 
@@ -182,9 +186,15 @@ class GyroStabilizer(context: Context) : SensorEventListener {
         // Clamp roll to what the crop margin can actually absorb (not a fixed +/-15) so a tilted frame
         // never exposes black corners; the cover-clip viewport overscan covers the rest.
         val rollCap = EisMath.rollCapacityDeg(margin)
+        // Horizon lock uses the GRAVITY-PROJECTION roll (levelRoll), remapped to the preview frame — NOT
+        // SensorManager.getOrientation()[2], whose roll term is gimbal-degenerate when the phone points at
+        // the horizon (pitch ~ +/-90) and swung wildly for tiny tilts (the excessive-rotation bug, P1).
+        // Sign: +gravityRoll levels the horizon (verified against the sampler math); the renderer applies
+        // it in screen-pixel space so it never squeezes (SamplerRoll). Undefined near face-up/down.
+        val horizonRoll = if (levelValid) com.twintake.camera.domain.LevelMath.forDisplay(levelRoll, quarterTurns, 0) else 0f
         val roll = when {
             !enabled -> 0f
-            horizonLock && rotationSensor != null -> EisMath.horizonCorrection(absRollDeg, true)
+            horizonLock && levelValid -> horizonRoll
             gyroInit -> Math.toDegrees((smoothRollG - rollG).toDouble()).toFloat()
             else -> 0f
         }.coerceIn(-rollCap, rollCap)

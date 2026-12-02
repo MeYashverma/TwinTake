@@ -6,6 +6,9 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.TextureView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -15,9 +18,13 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -29,6 +36,13 @@ import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.PanTool
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.Splitscreen
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -58,8 +72,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.twintake.camera.domain.CaptureMode
 import com.twintake.camera.domain.LensMode
 import com.twintake.camera.ui.camera.components.BottomControls
+import com.twintake.camera.ui.camera.components.ModeSelector
+import com.twintake.camera.ui.camera.components.PhotoBottomControls
+import com.twintake.camera.ui.camera.components.PhotoSettingsDrawer
+import com.twintake.camera.ui.camera.components.PhotoShutter
+import com.twintake.camera.ui.camera.components.ShutterButton
 import com.twintake.camera.ui.camera.components.CountdownOverlay
 import com.twintake.camera.ui.camera.components.FormatDrawer
 import com.twintake.camera.ui.camera.components.ManualDrawer
@@ -75,7 +95,9 @@ import com.twintake.camera.ui.camera.components.TopBar
 import com.twintake.camera.ui.camera.components.ViewfinderCorners
 import com.twintake.camera.ui.camera.components.ZoomBar
 import com.twintake.camera.ui.components.Banner
+import com.twintake.camera.ui.components.HudIconButton
 import com.twintake.camera.ui.components.HudPill
+import com.twintake.camera.ui.components.liquidGlass
 import com.twintake.camera.ui.theme.CameraBlack
 import com.twintake.camera.ui.theme.Muted
 import com.twintake.camera.ui.theme.OnCamera
@@ -99,7 +121,7 @@ import kotlin.math.roundToInt
 @Composable
 fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val frontBack = state.lensMode == LensMode.FRONT_BACK
+    val frontBack = state.activeFrontBack
     val pip = state.layout == PreviewLayout.PIP
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -123,27 +145,45 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
             val density = LocalDensity.current
             val screenW = with(density) { maxWidth.toPx() }
             val screenH = with(density) { maxHeight.toPx() }
-            // Center region (between the bars) bounds in root px, reported by the HUD spacer below.
+            // Adaptive layout decision from the ACTUAL window dimensions (Iteration 24 P4) — not a boolean
+            // and not device models, so phones / foldables / tablets and both landscape directions work.
+            val layoutDecision = com.twintake.camera.domain.UiLayout.decide(maxWidth.value, maxHeight.value)
+            // Center region (between the bars/rails) bounds in root px, reported by the active HUD below.
             var stage by remember { mutableStateOf(Rect.Zero) }
 
             // Persistent preview surfaces, positioned by layout. Always composed -> no black frames.
             PreviewStage(state, viewModel, stage, screenW, screenH, frontBack, pip)
 
-            // Readability scrims (Iteration 19): soft top/bottom gradients so HUD controls stay legible
-            // over bright scenes without a heavy opaque bar. Non-interactive; sit above preview, below bars.
-            Box(
-                Modifier.align(Alignment.TopCenter).fillMaxWidth().height(110.dp)
-                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.45f), Color.Transparent))),
-            )
-            Box(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(230.dp)
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f)))),
-            )
+            // Readability scrims (Iteration 19): soft gradients so HUD controls stay legible over bright
+            // scenes. Portrait: top/bottom. Landscape: left/right (the rails sit on the sides). Subtle.
+            if (layoutDecision.isLandscape) {
+                Box(
+                    Modifier.align(Alignment.CenterStart).fillMaxHeight().width(layoutDecision.railWidthDp.dp + 24.dp)
+                        .background(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.45f), Color.Transparent))),
+                )
+                Box(
+                    Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(layoutDecision.railWidthDp.dp + 24.dp)
+                        .background(Brush.horizontalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.5f)))),
+                )
+            } else {
+                Box(
+                    Modifier.align(Alignment.TopCenter).fillMaxWidth().height(110.dp)
+                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.45f), Color.Transparent))),
+                )
+                Box(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(230.dp)
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f)))),
+                )
+            }
 
+            if (layoutDecision.isLandscape) {
+                LandscapeCameraHud(state, viewModel, onSettings, layoutDecision) { stage = it }
+            } else {
             Column(Modifier.fillMaxSize().displayCutoutPadding().statusBarsPadding().navigationBarsPadding()) {
+                val photoMode = state.mode == CaptureMode.PHOTO
                 TopBar(
                     state = state,
-                    onFormatDrawer = viewModel::toggleFormatDrawer,
+                    onFormatDrawer = { if (photoMode) viewModel.togglePhotoSettings() else viewModel.toggleFormatDrawer() },
                     onFlash = viewModel::toggleTorch,
                     onTeleprompter = viewModel::onTeleprompterButton,
                     onTimelapse = viewModel::toggleTimelapse,
@@ -151,13 +191,25 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
                     onSettings = onSettings,
                     onStyles = viewModel::toggleStyles,
                 )
-                FormatDrawer(
-                    state = state,
-                    onPortrait = viewModel::setPortraitRes,
-                    onLandscape = viewModel::setLandscapeRes,
-                    onFps = viewModel::setFps,
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                )
+                if (photoMode) {
+                    PhotoSettingsDrawer(
+                        state = state,
+                        onResolution = viewModel::setPhotoResolution,
+                        onFormat = viewModel::setPhotoFormat,
+                        onRaw = { v -> viewModel.setPhotoRaw(v) },
+                        onSaveToGallery = { v -> viewModel.setPhotoSaveToGallery(v) },
+                        onKeepOriginal = { v -> viewModel.setPhotoKeepOriginal(v) },
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    )
+                } else {
+                    FormatDrawer(
+                        state = state,
+                        onPortrait = viewModel::setPortraitRes,
+                        onLandscape = viewModel::setLandscapeRes,
+                        onFps = viewModel::setFps,
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    )
+                }
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -172,6 +224,7 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
                     state.thermalBanner?.let { Banner(it, color = WarnAmber) }
                     state.formatNotes.forEach { Banner(it, color = WarnAmber, onDismiss = viewModel::dismissFormatNotes) }
                     state.cameraError?.let { Banner(it, color = RecordRed, onDismiss = viewModel::dismissError) }
+                    state.photo.photoError?.let { Banner(it, color = RecordRed, onDismiss = viewModel::dismissPhotoError) }
                 }
 
                 // Transparent center spacer: measures the stage and hosts the AE/AF badge.
@@ -181,18 +234,43 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
                     if (state.aeAfLock) AeAfLockBadge(Modifier.align(Alignment.TopCenter).padding(top = 8.dp))
                 }
 
-                ManualDrawer(state = state, onChange = viewModel::updateManual, onReset = viewModel::resetManual, modifier = Modifier.padding(horizontal = 12.dp))
-                ZoomBar(state = state, onZoom = viewModel::setZoomTarget, onPreset = viewModel::zoomPreset, modifier = Modifier.padding(horizontal = 16.dp))
-                BottomControls(
+                ManualDrawer(
                     state = state,
-                    onShutter = viewModel::onShutter,
-                    onPauseResume = viewModel::onPauseResume,
-                    onManual = viewModel::toggleManualDrawer,
-                    onLastReview = viewModel::openLastReview,
-                    onLensMode = viewModel::setLensMode,
-                    onToggleLayout = viewModel::toggleLayout,
-                    onCycleAspect = viewModel::cycleFrontBackAspect,
+                    onChange = if (photoMode) viewModel::updatePhotoManual else viewModel::updateManual,
+                    onReset = if (photoMode) viewModel::resetPhotoManual else viewModel::resetManual,
+                    manualOverride = if (photoMode) state.photo.settings.manual else null,
+                    modifier = Modifier.padding(horizontal = 12.dp),
                 )
+                ZoomBar(state = state, onZoom = viewModel::setZoomTarget, onPreset = viewModel::zoomPreset, modifier = Modifier.padding(horizontal = 16.dp))
+                if (photoMode) {
+                    PhotoBottomControls(
+                        state = state,
+                        onShutter = viewModel::onShutter,
+                        onManual = viewModel::toggleManualDrawer,
+                        onLastPhoto = viewModel::openLastPhoto,
+                        onAspect = viewModel::setPhotoAspects,
+                        onFlash = viewModel::cyclePhotoFlash,
+                        onTimer = viewModel::cyclePhotoTimer,
+                        onGrid = viewModel::togglePhotoGrid,
+                        onSettings = viewModel::togglePhotoSettings,
+                        onToggleLayout = viewModel::toggleLayout,
+                    )
+                } else {
+                    BottomControls(
+                        state = state,
+                        onShutter = viewModel::onShutter,
+                        onPauseResume = viewModel::onPauseResume,
+                        onManual = viewModel::toggleManualDrawer,
+                        onLastReview = viewModel::openLastReview,
+                        onLensMode = viewModel::setLensMode,
+                        onToggleLayout = viewModel::toggleLayout,
+                        onCycleAspect = viewModel::cycleFrontBackAspect,
+                    )
+                }
+                Box(Modifier.fillMaxWidth().padding(bottom = 8.dp), contentAlignment = Alignment.Center) {
+                    ModeSelector(mode = state.mode, enabled = !state.isRecording && !state.photo.capturing, onSelect = viewModel::setMode)
+                }
+            }
             }
 
             if (state.teleprompterOn) {
@@ -206,11 +284,17 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
 
             // Photographic Styles tuner (Iteration 17): liquid-glass sheet over the lower viewfinder.
             if (state.stylesOpen) {
+                val photoMode = state.mode == CaptureMode.PHOTO
+                val ps = state.photo.settings
                 StylesSheet(
-                    presetId = state.stylePresetId, padX = state.stylePadX, padY = state.stylePadY,
-                    undertone = state.styleUndertone,
-                    onPreset = viewModel::setStylePreset, onPad = viewModel::setStylePad,
-                    onUndertone = viewModel::setStyleUndertone, onClose = viewModel::toggleStyles,
+                    presetId = if (photoMode) ps.stylePresetId else state.stylePresetId,
+                    padX = if (photoMode) ps.stylePadX else state.stylePadX,
+                    padY = if (photoMode) ps.stylePadY else state.stylePadY,
+                    undertone = if (photoMode) ps.styleUndertone else state.styleUndertone,
+                    onPreset = if (photoMode) viewModel::setPhotoStylePreset else viewModel::setStylePreset,
+                    onPad = if (photoMode) viewModel::setPhotoStylePad else viewModel::setStylePad,
+                    onUndertone = if (photoMode) viewModel::setPhotoStyleUndertone else viewModel::setStyleUndertone,
+                    onClose = viewModel::toggleStyles,
                     modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
                         .padding(start = 16.dp, end = 16.dp, bottom = 118.dp),
                 )
@@ -219,6 +303,200 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
 
         if (state.projectSheetOpen) ProjectSheet(state, viewModel::selectProject, viewModel::createProject, viewModel::toggleProjectSheet)
         if (state.teleprompterSheetOpen) TeleprompterSheet(state, viewModel::saveTeleprompter, viewModel::toggleTeleprompterSheet)
+    }
+}
+
+/**
+ * Landscape camera HUD (Iteration 24 P4): a deliberately designed wide arrangement, NOT the portrait
+ * column rotated. Left rail = capture context (resolution/fps, flash, styles, flip, settings, project,
+ * lens mode). Center = maximized preview with the zoom arc beneath. Right rail = manual · shutter ·
+ * Photo/Video · layout · library. Manual controls open as a left side panel; format/photo settings as a
+ * top-left panel — both clear of the central subject. Works in both landscape directions (the decision is
+ * width/height-based). The persistent preview surfaces are positioned by the measured center stage.
+ */
+@Composable
+private fun LandscapeCameraHud(
+    state: CameraUiState,
+    viewModel: CameraViewModel,
+    onSettings: () -> Unit,
+    decision: com.twintake.camera.domain.UiLayout.Decision,
+    onStageMeasured: (Rect) -> Unit,
+) {
+    val photoMode = state.mode == CaptureMode.PHOTO
+    val railW = decision.railWidthDp.dp
+    Box(Modifier.fillMaxSize().displayCutoutPadding().statusBarsPadding().navigationBarsPadding()) {
+        Row(Modifier.fillMaxSize()) {
+            // ---- Left rail: capture context (scrollable so nothing clips on short landscape windows) ----
+            Column(
+                Modifier.width(railW).fillMaxHeight().verticalScroll(rememberScrollState())
+                    .padding(vertical = 6.dp, horizontal = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                TopBar(
+                    state = state,
+                    onFormatDrawer = { if (photoMode) viewModel.togglePhotoSettings() else viewModel.toggleFormatDrawer() },
+                    onFlash = viewModel::toggleTorch,
+                    onTeleprompter = viewModel::onTeleprompterButton,
+                    onTimelapse = viewModel::toggleTimelapse,
+                    onFlip = viewModel::flipCamera,
+                    onSettings = onSettings,
+                    onStyles = viewModel::toggleStyles,
+                    vertical = true,
+                )
+                if (!photoMode) {
+                    LandscapeLensChips(state.lensMode, state.formatCaps.concurrentFrontBack, viewModel::setLensMode)
+                }
+                HudPill(text = state.project, onClick = viewModel::toggleProjectSheet, trailing = {
+                    Icon(Icons.Filled.Folder, null, tint = Muted, modifier = Modifier.height(16.dp))
+                })
+            }
+
+            // ---- Center: maximized preview (full height); zoom arc floats over the bottom edge ----
+            Box(
+                Modifier.weight(1f).fillMaxHeight().onGloballyPositioned { onStageMeasured(it.boundsInRoot()) },
+            ) {
+                Column(
+                    Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    RecordingStatus(state = state, onStop = viewModel::onShutter)
+                    state.thermalBanner?.let { Banner(it, color = WarnAmber) }
+                    state.formatNotes.forEach { Banner(it, color = WarnAmber, onDismiss = viewModel::dismissFormatNotes) }
+                    state.cameraError?.let { Banner(it, color = RecordRed, onDismiss = viewModel::dismissError) }
+                    state.photo.photoError?.let { Banner(it, color = RecordRed, onDismiss = viewModel::dismissPhotoError) }
+                }
+                if (state.aeAfLock) AeAfLockBadge(Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp))
+                ZoomBar(
+                    state = state, onZoom = viewModel::setZoomTarget, onPreset = viewModel::zoomPreset,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 24.dp, vertical = 4.dp),
+                )
+            }
+
+            // ---- Right rail: manual · shutter · mode · layout · library (scrollable, never clipped) ----
+            Column(
+                Modifier.width(railW).fillMaxHeight().verticalScroll(rememberScrollState())
+                    .padding(vertical = 6.dp, horizontal = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                HudIconButton(
+                    icon = Icons.Filled.Tune, label = "Manual controls", onClick = viewModel::toggleManualDrawer,
+                    active = state.manualDrawerOpen, enabled = !state.isRecording,
+                )
+                if (state.isRecording && !state.timelapseMode) {
+                    HudIconButton(
+                        icon = if (state.isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                        label = if (state.isPaused) "Resume" else "Pause", onClick = viewModel::onPauseResume, active = true,
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                if (photoMode) {
+                    PhotoShutter(capturing = state.photo.capturing, onClick = viewModel::onShutter, sizeDp = decision.shutterSizeDp)
+                } else {
+                    ShutterButton(state = state, onClick = viewModel::onShutter, sizeDp = decision.shutterSizeDp)
+                }
+                Spacer(Modifier.height(10.dp))
+                LandscapeModeChips(state.mode, enabled = !state.isRecording && !state.photo.capturing, onSelect = viewModel::setMode)
+                HudIconButton(
+                    icon = if (state.layout == PreviewLayout.PIP) Icons.Filled.Splitscreen else Icons.Filled.PictureInPictureAlt,
+                    label = if (state.layout == PreviewLayout.PIP) "Switch to split screen" else "Switch to picture-in-picture",
+                    onClick = viewModel::toggleLayout, active = state.layout == PreviewLayout.SPLIT,
+                )
+                HudIconButton(
+                    icon = if (photoMode) Icons.Outlined.PhotoLibrary else Icons.Outlined.VideoLibrary,
+                    label = if (photoMode) "Last photo" else "Projects / last take",
+                    onClick = if (photoMode) viewModel::openLastPhoto else viewModel::openLastReview,
+                    enabled = if (photoMode) state.photo.lastPhoto != null else (state.lastTake != null && !state.isRecording),
+                )
+            }
+        }
+
+        // ---- Format / photo-settings panel (top-left, clear of the subject) ----
+        Box(
+            Modifier.align(Alignment.TopStart).padding(start = railW + 8.dp, top = 8.dp)
+                .width(320.dp).heightIn(max = 300.dp).verticalScroll(rememberScrollState()),
+        ) {
+            if (photoMode) {
+                PhotoSettingsDrawer(
+                    state = state,
+                    onResolution = viewModel::setPhotoResolution,
+                    onFormat = viewModel::setPhotoFormat,
+                    onRaw = { v -> viewModel.setPhotoRaw(v) },
+                    onSaveToGallery = { v -> viewModel.setPhotoSaveToGallery(v) },
+                    onKeepOriginal = { v -> viewModel.setPhotoKeepOriginal(v) },
+                )
+            } else {
+                FormatDrawer(
+                    state = state,
+                    onPortrait = viewModel::setPortraitRes,
+                    onLandscape = viewModel::setLandscapeRes,
+                    onFps = viewModel::setFps,
+                )
+            }
+        }
+
+        // ---- Manual controls side panel (left, keeps the central subject visible) ----
+        Box(
+            Modifier.align(Alignment.CenterStart).padding(start = railW + 8.dp).width(340.dp),
+        ) {
+            ManualDrawer(
+                state = state,
+                onChange = if (photoMode) viewModel::updatePhotoManual else viewModel::updateManual,
+                onReset = if (photoMode) viewModel::resetPhotoManual else viewModel::resetManual,
+                manualOverride = if (photoMode) state.photo.settings.manual else null,
+            )
+        }
+    }
+}
+
+/** Vertical Photo/Video selector for the landscape right rail (compact, stacked). */
+@Composable
+private fun LandscapeModeChips(mode: CaptureMode, enabled: Boolean, onSelect: (CaptureMode) -> Unit) {
+    Column(
+        modifier = Modifier.liquidGlass(RoundedCornerShape(14.dp)).padding(3.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        for (m in listOf(CaptureMode.PHOTO, CaptureMode.VIDEO)) {
+            val selected = m == mode
+            Text(
+                text = if (m == CaptureMode.PHOTO) "Photo" else "Video",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (selected) OnCamera else Muted,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (selected) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+                    .clickable(enabled = enabled) { onSelect(m) }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
+    }
+}
+
+/** Vertical Single / Front-Back lens selector for the landscape left rail (video only). */
+@Composable
+private fun LandscapeLensChips(mode: LensMode, concurrentSupported: Boolean, onSelect: (LensMode) -> Unit) {
+    Column(
+        modifier = Modifier.liquidGlass(RoundedCornerShape(14.dp)).padding(3.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        for (m in listOf(LensMode.SINGLE, LensMode.FRONT_BACK)) {
+            val selected = m == mode
+            val en = m != LensMode.FRONT_BACK || concurrentSupported
+            Text(
+                text = if (m == LensMode.SINGLE) "Single" else "F/B",
+                style = MaterialTheme.typography.labelSmall,
+                color = when { !en -> Muted.copy(alpha = 0.35f); selected -> OnCamera; else -> Muted },
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (selected) Color.White.copy(alpha = 0.12f) else Color.Transparent)
+                    .clickable(enabled = en) { onSelect(m) }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
     }
 }
 
@@ -249,7 +527,11 @@ private fun PreviewStage(
     val geoB: Geo
     if (pip) {
         // Main = back with its assigned aspect; mini = front (Front/Back) or the 16:9 crop (Single).
-        val mainAspect = if (frontBack) state.frontBackAspect.backAspect() else 9f / 16f
+        // Orientation-aware (Iteration 24 P4): the main window is portrait (9:16) when held upright and
+        // landscape (16:9) when held sideways, so it fills the viewfinder naturally in both — never a
+        // narrow portrait strip letterboxed in landscape. The gravity-upright content cover-crops to it.
+        val landscape = screenW > screenH
+        val mainAspect = if (frontBack) state.frontBackAspect.backAspect() else if (landscape) 16f / 9f else 9f / 16f
         val miniPortrait = if (frontBack) state.frontBackAspect.frontAspect() < 1f else false
         geoA = containGeo(screenW, screenH, mainAspect)
         geoB = miniGeo(stage, portrait = miniPortrait, drag = miniDrag, scale = state.pipScale)
@@ -275,7 +557,7 @@ private fun PreviewStage(
     PreviewSurface(
         geo = geoA, slotA = true, viewModel = viewModel, state = state,
         mediaOverlay = false, corner = if (pip) 0.dp else 18.dp,
-        rollDeg = state.levelRollDeg, showGrid = state.settings.overlayGrid,
+        rollDeg = state.levelRollDeg, showGrid = if (state.mode == CaptureMode.PHOTO) state.photo.settings.grid else state.settings.overlayGrid,
         showCrosshair = state.settings.overlayCrosshair, showLevel = state.settings.overlayLevel,
         gestures = true,
     )
@@ -315,7 +597,7 @@ private fun PreviewStage(
     if (guideGeo != null) {
         GuideMapWindow(
             geo = guideGeo, corner = mapCorner, viewModel = viewModel,
-            expanded = state.guideExpanded, recording = state.isRecording,
+            expanded = state.guideExpanded, recording = state.isRecording, zoom = state.zoom,
         )
     }
 }
@@ -330,6 +612,7 @@ private fun GuideMapWindow(
     viewModel: CameraViewModel,
     expanded: Boolean,
     recording: Boolean,
+    zoom: Float,
 ) {
     val density = LocalDensity.current
     val wDp = with(density) { geo.w.toDp() }
@@ -338,17 +621,7 @@ private fun GuideMapWindow(
     Box(
         Modifier
             .offset { IntOffset(geo.x.roundToInt(), geo.y.roundToInt()) }
-            .size(wDp, hDp)
-            // Drag repositions the window; tap recenters the digital crop on the tapped landmark.
-            .pointerInput(Unit) {
-                detectDragGestures { change, drag -> change.consume(); viewModel.dragGuide(drag.x, drag.y) }
-            }
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onTap = { o -> viewModel.tapGuideMap(o.x / size.width, o.y / size.height) },
-                    onDoubleTap = { viewModel.resetGuide() },
-                )
-            },
+            .size(wDp, hDp),
     ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
@@ -369,13 +642,33 @@ private fun GuideMapWindow(
                 }
             },
         )
+        // Gesture layer over the map: DRAG pans the real crop toward the finger (P1), tap recenters,
+        // double-tap resets. Window repositioning lives on the hand handle below, so the two never fight.
+        Box(
+            Modifier.fillMaxSize()
+                .pointerInput(Unit) {
+                    detectDragGestures { change, _ ->
+                        change.consume()
+                        val p = change.position
+                        viewModel.dragGuidePan(p.x / size.width.toFloat(), p.y / size.height.toFloat())
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = { o -> viewModel.tapGuideMap(o.x / size.width, o.y / size.height) },
+                        onDoubleTap = { viewModel.resetGuide() },
+                    )
+                },
+        )
         // Hairline rounded border (content is already rounded in GL). Red while recording.
         PreviewFrame(recording = recording, corner = corner, fillCorners = false, modifier = Modifier.fillMaxSize())
-        // Hand (drag) affordance, top-left, matching the Samsung zoom-map reference.
+        // Hand handle (top-left): drag here to MOVE the window (not pan the crop).
         Box(
-            Modifier.align(Alignment.TopStart).padding(4.dp).size(22.dp),
+            Modifier.align(Alignment.TopStart).padding(4.dp).size(22.dp)
+                .clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.45f))
+                .pointerInput(Unit) { detectDragGestures { change, drag -> change.consume(); viewModel.dragGuide(drag.x, drag.y) } },
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Filled.PanTool, "Drag guide map", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(13.dp)) }
+        ) { Icon(Icons.Filled.PanTool, "Move guide map", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(13.dp)) }
         // Expand/collapse icon (top-right of the map), clear of the framing rect which sits centrally.
         Box(
             Modifier.align(Alignment.TopEnd).padding(4.dp)
@@ -390,6 +683,13 @@ private fun GuideMapWindow(
                 tint = Color.White, modifier = Modifier.size(13.dp),
             )
         }
+        // Live zoom readout (bottom-center) so the magnification is always legible, even at 100x.
+        val zoomLabel = if (zoom < 10f) String.format("%.1f", zoom) else String.format("%.0f", zoom)
+        Box(
+            Modifier.align(Alignment.BottomCenter).padding(4.dp)
+                .clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.5f))
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+        ) { Text("${zoomLabel}×", color = Color.White, style = MaterialTheme.typography.labelSmall) }
     }
 }
 
@@ -407,11 +707,13 @@ private fun guideMapGeo(stage: Rect, aspect: Float, expanded: Boolean, drag: Off
     val margin = stageW * 0.04f
     val defX = stage.left + margin
     val defY = stage.top + margin
-    val minX = stage.left + margin
-    val maxX = (stage.right - w - margin).coerceAtLeast(minX)
-    val minY = stage.top + margin
-    val maxY = (stage.bottom - h - margin).coerceAtLeast(minY)
-    return Geo((defX + drag.x).coerceIn(minX, maxX), (defY + drag.y).coerceIn(minY, maxY), w, h)
+    // Same shared clamp as the PiP mini (P6): rotation repositions the guide window inside the new
+    // stage without resetting the user's drag offset or the real crop it shows.
+    val (cx, cy) = com.twintake.camera.domain.UiLayout.clampWindowOrigin(
+        defX + drag.x - stage.left - margin, defY + drag.y - stage.top - margin,
+        w, h, stageW - 2f * margin, stageH - 2f * margin,
+    )
+    return Geo(stage.left + margin + cx, stage.top + margin + cy, w, h)
 }
 
 /** One preview surface: SurfaceView + guides + rounded frame + optional gestures/overlay. */
@@ -559,11 +861,14 @@ private fun miniGeo(stage: Rect, portrait: Boolean, drag: Offset, scale: Float =
     // Default slightly ABOVE the vertical center (middle-right of the viewfinder) so the mini never
     // touches the 30x/100x zoom pills below it. Still draggable anywhere inside the stage.
     val defY = stage.top + (stageH - h) * 0.40f
-    val minX = stage.left + margin
-    val maxX = (stage.right - w - margin).coerceAtLeast(minX)
-    val minY = stage.top + margin
-    val maxY = (stage.bottom - h - margin).coerceAtLeast(minY)
-    return Geo((defX + drag.x).coerceIn(minX, maxX), (defY + drag.y).coerceIn(minY, maxY), w, h)
+    // Clamp inside the stage via the shared unit-tested model (Iteration 24 P6): when a rotation
+    // reshapes the stage the window is repositioned, never clipped. The drag offset lives in the
+    // ViewModel and is preserved across rotation — only the clamped origin is recomputed.
+    val (cx, cy) = com.twintake.camera.domain.UiLayout.clampWindowOrigin(
+        defX + drag.x - stage.left - margin, defY + drag.y - stage.top - margin,
+        w, h, stageW - 2f * margin, stageH - 2f * margin,
+    )
+    return Geo(stage.left + margin + cx, stage.top + margin + cy, w, h)
 }
 
 /** Single Lens Split: 9:16 stacked over 16:9, centered in the stage. */

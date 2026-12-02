@@ -1,50 +1,69 @@
-// TwinTake site — progressive enhancement only. The page is fully usable without JS.
+// TwinTake site — nav, reveal-on-scroll, gallery, hero tilt. No dependencies.
 (function () {
   'use strict';
+  var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // Sticky nav state
   var nav = document.getElementById('nav');
-  var menuBtn = document.getElementById('menuBtn');
-
-  // Sticky nav background after a small scroll.
-  function onScroll() {
-    if (window.scrollY > 12) nav.classList.add('scrolled');
-    else nav.classList.remove('scrolled');
-  }
-  onScroll();
+  var onScroll = function () { nav.classList.toggle('scrolled', window.scrollY > 12); };
   window.addEventListener('scroll', onScroll, { passive: true });
+  onScroll();
 
-  // Mobile menu toggle.
-  if (menuBtn) {
-    menuBtn.addEventListener('click', function () {
-      var open = nav.classList.toggle('open');
-      menuBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
-    });
-    nav.querySelectorAll('.links a').forEach(function (a) {
-      a.addEventListener('click', function () {
-        nav.classList.remove('open');
-        menuBtn.setAttribute('aria-expanded', 'false');
-      });
-    });
-  }
+  // Mobile menu
+  var menuBtn = document.getElementById('menuBtn');
+  var links = document.getElementById('navLinks');
+  menuBtn.addEventListener('click', function () {
+    var open = links.classList.toggle('open');
+    menuBtn.setAttribute('aria-expanded', String(open));
+  });
+  links.addEventListener('click', function (e) {
+    if (e.target.closest('a')) { links.classList.remove('open'); menuBtn.setAttribute('aria-expanded', 'false'); }
+  });
 
-  // Scroll reveal — skipped entirely when the user prefers reduced motion.
-  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  var items = document.querySelectorAll('.reveal');
-  if (reduce || !('IntersectionObserver' in window)) {
-    items.forEach(function (el) { el.classList.add('in'); });
-  } else {
+  // Reveal on scroll
+  var revealEls = document.querySelectorAll('.reveal');
+  if ('IntersectionObserver' in window && !reduce) {
     var io = new IntersectionObserver(function (entries) {
-      entries.forEach(function (e) {
-        if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
+      entries.forEach(function (en) {
+        if (en.isIntersecting) { en.target.classList.add('in'); io.unobserve(en.target); }
       });
-    }, { rootMargin: '0px 0px -8% 0px', threshold: 0.08 });
-    items.forEach(function (el, i) {
-      // Gentle stagger for siblings entering together.
-      el.style.transitionDelay = (Math.min(i % 3, 2) * 70) + 'ms';
-      io.observe(el);
-    });
+    }, { threshold: 0.12, rootMargin: '0px 0px -6% 0px' });
+    revealEls.forEach(function (el) { io.observe(el); });
+  } else {
+    revealEls.forEach(function (el) { el.classList.add('in'); });
   }
 
-  // Current year in the footer (kept honest; falls back to the static text).
-  var y = new Date().getFullYear();
-  document.querySelectorAll('[data-year]').forEach(function (el) { el.textContent = y; });
+  // Gallery prev / next
+  var gallery = document.getElementById('gallery');
+  var step = function () {
+    var shot = gallery.querySelector('.shot');
+    return shot ? shot.getBoundingClientRect().width + 26 : 300;
+  };
+  document.getElementById('galPrev').addEventListener('click', function () {
+    gallery.scrollBy({ left: -step(), behavior: reduce ? 'auto' : 'smooth' });
+  });
+  document.getElementById('galNext').addEventListener('click', function () {
+    gallery.scrollBy({ left: step(), behavior: reduce ? 'auto' : 'smooth' });
+  });
+  gallery.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowRight') { e.preventDefault(); gallery.scrollBy({ left: step(), behavior: 'smooth' }); }
+    if (e.key === 'ArrowLeft') { e.preventDefault(); gallery.scrollBy({ left: -step(), behavior: 'smooth' }); }
+  });
+
+  // Hero tilt (fine pointers only)
+  var stage = document.getElementById('heroStage');
+  if (stage && !reduce && window.matchMedia('(pointer: fine)').matches) {
+    var p = stage.querySelector('.device-p'), l = stage.querySelector('.device-l');
+    stage.addEventListener('pointermove', function (e) {
+      var r = stage.getBoundingClientRect();
+      var x = (e.clientX - r.left) / r.width - 0.5;
+      var y = (e.clientY - r.top) / r.height - 0.5;
+      p.style.transform = 'rotate(' + (3 - x * 3) + 'deg) translate(' + (x * 10) + 'px,' + (y * 8) + 'px)';
+      l.style.transform = 'rotate(' + (-4 - x * 2) + 'deg) translate(' + (x * -14) + 'px,' + (y * -6) + 'px)';
+    });
+    stage.addEventListener('pointerleave', function () { p.style.transform = ''; l.style.transform = ''; });
+  }
+
+  // Footer year
+  document.getElementById('year').textContent = String(new Date().getFullYear());
 })();

@@ -63,11 +63,16 @@ class CameraEngine(
     private var hardwareZoom = 1f
     private var torch = false
     private var aeAfLock = false
+    // PHOTO mode: extra still-capture outputs added to the primary session. Video mode keeps the
+    // session GL-only (unchanged), so the recording path is never affected by photo support.
+    private var photoMode = false
+    private var photoSurfaces: List<Surface> = emptyList()
     private var lastResult: CaptureResult? = null
     private var opened = false
     private val lock = Any()
     @Volatile private var isClosing = false
     @Volatile private var manualPending = false
+    @Volatile private var zoomPending = false
     // Set when the device drops (disconnect/error) so the ViewModel re-opens on next resume.
     @Volatile var needsReopen = false
         private set
@@ -352,9 +357,39 @@ class CameraEngine(
 
     // ---- Public controls (called from the ViewModel; hop to the camera thread) ----
 
+    /**
+     * Coalesce rapid zoom updates (P3): while one apply is queued, later calls just refresh
+     * [hardwareZoom] and the queued apply picks up the latest value. This stops a fast drag/pinch from
+     * flooding setRepeatingRequest at 60 Hz (the primary zoom-jitter source). The ViewModel additionally
+     * rate-limits how often it calls this. The last valid crop region is preserved between applies.
+     */
     fun setHardwareZoom(ratio: Float) {
         hardwareZoom = ratio
-        handler.post { lens?.let { l -> backBuilder?.let { applyZoom(it, l); repeat(false) } } }
+        if (zoomPending) return
+        zoomPending = true
+        handler.post {
+            zoomPending = false
+            lens?.let { l -> backBuilder?.let { applyZoom(it, l); repeat(false) } }
+            // P3 measurement: count coalesced hardware-crop requests and log the rate once per second so
+            // on-device verification can confirm updates are ~30/s (not one per pointer event).
+            zoomApplyCount++
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - zoomRateWindowStart >= 1000L) {
+                android.util.Log.i("TwinTakeZoom", "hardware zoom applies/s=$zoomApplyCount (coalesced)")
+                zoomApplyCount = 0
+                zoomRateWindowStart = now
+            }
+        }
+    }
+
+    /** Coalesced hardware-crop applies in the current 1s window (P3 request-rate measurement). */
+    @Volatile private var zoomApplyCount = 0
+    @Volatile private var zoomRateWindowStart = 0L
+
+    /** The active lens's Camera2 characteristics (for DngCreator / diagnostics); null if not open. */
+    fun currentCharacteristics(): CameraCharacteristics? {
+        val l = lens ?: return null
+        return runCatching { manager.getCameraCharacteristics(l.id) }.getOrNull()
     }
 
     fun setManual(state: ManualState) {
@@ -427,6 +462,150 @@ class CameraEngine(
         }
     }
 
+    // ---- PHOTO mode: still-capture session + one-shot capture (reuses the open device) ----
+
+    /**
+     * Enter PHOTO mode: reconfigure the PRIMARY session to add the still-capture outputs (JPEG/RAW
+     * ImageReader surfaces) alongside the GL preview. This is a session reconfigure on the SAME open
+     * device — not a device reopen — so it is fast and preserves zoom/manual/WB/facing. The video
+     * recording path is untouched (mode switch is blocked while recording by the ViewModel).
+     */
+    fun enterPhotoMode(surfaces: List<Surface>) {
+        handler.post {
+            synchronized(lock) {
+                if (isClosing) return@synchronized
+                photoMode = true
+                photoSurfaces = surfaces
+                reconfigureBackLocked()
+            }
+        }
+    }
+
+    /** Return to VIDEO mode: reconfigure the primary session to GL-only (exactly the video session). */
+    fun enterVideoMode() {
+        handler.post {
+            synchronized(lock) {
+                if (isClosing) return@synchronized
+                photoMode = false
+                photoSurfaces = emptyList()
+                reconfigureBackLocked()
+            }
+        }
+    }
+
+    /** Rebuild the primary session with the current outputs (preview + any photo readers). */
+    private fun reconfigureBackLocked() {
+        val device = backDevice ?: return
+        val preview = backSurface ?: return
+        runCatching { backSession?.stopRepeating() }
+        runCatching { backSession?.close() }
+        backSession = null
+        try {
+            val builder = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply { addTarget(preview) }
+            (lens ?: caps.back)?.let { applyStabilization(builder, it) }
+            val outputs = ArrayList<OutputConfiguration>().apply {
+                add(OutputConfiguration(preview))
+                photoSurfaces.forEach { add(OutputConfiguration(it)) }
+            }
+            val config = SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outputs, executor,
+                object : CameraCaptureSession.StateCallback() {
+                    override fun onConfigured(session: CameraCaptureSession) {
+                        synchronized(lock) {
+                            if (isClosing) { runCatching { session.close() }; return }
+                            backSession = session
+                            backBuilder = builder
+                            applyBackDefaults(builder)
+                            repeat(front = false)
+                        }
+                    }
+                    override fun onConfigureFailed(session: CameraCaptureSession) {
+                        runCatching { session.close() }
+                        if (!isClosing) onError?.invoke("Couldn't configure photo session")
+                    }
+                })
+            runCatching { config.setSessionParameters(builder.build()) }
+            device.createCaptureSession(config)
+        } catch (e: Exception) {
+            onError?.invoke("Photo session failed: ${e.message}")
+        }
+    }
+
+    /**
+     * Issue ONE still capture targeting the JPEG (+ optional RAW) reader. Inherits the live zoom/manual/
+     * WB so the still matches the preview; JPEG_ORIENTATION = 0 (the processor normalizes orientation
+     * deterministically). [onCaptureResult] delivers the TotalCaptureResult for real EXIF metadata.
+     *
+     * Flash: ON/AUTO use the AE flash modes so the HAL meters and fires the flash. A dedicated AE
+     * precapture state machine is a documented refinement [needs device]; auto-exposure flash modes
+     * trigger the HAL flash routine on the majority of devices.
+     */
+    fun capturePhoto(
+        config: com.twintake.camera.photo.PhotoConfig,
+        jpegSurface: Surface,
+        rawSurface: Surface?,
+        onCaptureResult: (TotalCaptureResult) -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        handler.post {
+            synchronized(lock) {
+                if (isClosing) return@synchronized
+                val device = backDevice ?: run { onError("Camera not ready"); return@synchronized }
+                val session = backSession ?: run { onError("Camera not ready"); return@synchronized }
+                val l = lens ?: caps.back ?: run { onError("No camera available"); return@synchronized }
+                try {
+                    val b = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                        addTarget(jpegSurface)
+                        rawSurface?.let { addTarget(it) }
+                        set(CaptureRequest.JPEG_ORIENTATION, 0)
+                        set(CaptureRequest.JPEG_QUALITY, config.jpegQuality.coerceIn(1, 100).toByte())
+                    }
+                    applyZoom(b, l)
+                    applyManual(b, l)
+                    applyPhotoFlash(b, l, config.flash)
+                    if (!manual.focusMf && !aeAfLock) {
+                        b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                    }
+                    session.capture(b.build(), object : CameraCaptureSession.CaptureCallback() {
+                        override fun onCaptureCompleted(s: CameraCaptureSession, req: CaptureRequest, result: TotalCaptureResult) {
+                            onCaptureResult(result)
+                        }
+                        override fun onCaptureFailed(s: CameraCaptureSession, req: CaptureRequest, failure: android.hardware.camera2.CaptureFailure) {
+                            onError("Capture failed")
+                        }
+                    }, handler)
+                } catch (e: Exception) {
+                    onError("Couldn't capture photo: ${e.message}")
+                }
+            }
+        }
+    }
+
+    private fun applyPhotoFlash(b: CaptureRequest.Builder, l: LensCapabilities, flash: com.twintake.camera.domain.PhotoFlash) {
+        if (!l.hasFlash) return
+        try {
+            if (manual.isManualExposure) {
+                // AE is off in manual exposure: fire the flash directly for ON, off otherwise.
+                b.set(CaptureRequest.FLASH_MODE,
+                    if (flash == com.twintake.camera.domain.PhotoFlash.ON) CaptureRequest.FLASH_MODE_SINGLE else CaptureRequest.FLASH_MODE_OFF)
+                return
+            }
+            when (flash) {
+                com.twintake.camera.domain.PhotoFlash.OFF -> {
+                    b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                    b.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF)
+                }
+                com.twintake.camera.domain.PhotoFlash.ON -> {
+                    b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON_ALWAYS_FLASH)
+                }
+                com.twintake.camera.domain.PhotoFlash.AUTO -> {
+                    b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON_AUTO_FLASH)
+                }
+            }
+        } catch (e: Exception) {
+            // Unsupported flash key on this HAL: leave defaults; never crash.
+        }
+    }
+
     /** Must be called under [lock] on the camera thread. Stops repeating, then closes session+device. */
     private fun closeInternalLocked() {
         isClosing = true
@@ -439,6 +618,7 @@ class CameraEngine(
         runCatching { frontDevice?.close() }
         backSession = null; frontSession = null; backDevice = null; frontDevice = null
         backBuilder = null; frontBuilder = null
+        photoMode = false; photoSurfaces = emptyList()
         render.releaseFront()
         frontSurface = null
     }

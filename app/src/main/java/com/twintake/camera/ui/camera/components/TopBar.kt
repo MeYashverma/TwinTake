@@ -2,6 +2,7 @@ package com.twintake.camera.ui.camera.components
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -40,24 +41,36 @@ fun TopBar(
     onSettings: () -> Unit,
     onStyles: () -> Unit = {},
     modifier: Modifier = Modifier,
+    // Landscape left rail (Iteration 24 P4): stack the same controls vertically instead of a horizontal bar.
+    vertical: Boolean = false,
 ) {
     val res = state.resolved
-    Row(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        // Compact icon/badge status (Iteration 18/19): small resolution + fps badges instead of one wide
-        // pill, freeing horizontal space so every action icon (incl. Settings) stays visible.
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.clickable(onClick = onFormatDrawer),
-        ) {
-            StatusBadge(text = res.portrait.label, accent = true)
-            StatusBadge(text = "${res.fps}", suffix = "fps")
+    val photoMode = state.mode == com.twintake.camera.domain.CaptureMode.PHOTO
+    val ps = state.photo.settings
+    val styleActive = if (photoMode) ps.stylePresetId != "standard" else state.stylePresetId != "standard"
+
+    @Composable
+    fun Badges() {
+        // Compact status badges. PHOTO shows resolution tier + format; VIDEO shows resolution + fps.
+        if (vertical) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.clickable(onClick = onFormatDrawer)) {
+                if (photoMode) { StatusBadge(ps.resolution.label, accent = true); StatusBadge(ps.format.label) }
+                else { StatusBadge(res.portrait.label, accent = true); StatusBadge("${res.fps}", suffix = "fps") }
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.clickable(onClick = onFormatDrawer)) {
+                if (photoMode) { StatusBadge(ps.resolution.label, accent = true); StatusBadge(ps.format.label) }
+                else { StatusBadge(res.portrait.label, accent = true); StatusBadge("${res.fps}", suffix = "fps") }
+            }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    }
+
+    @Composable
+    fun Buttons() {
+        // Flash/teleprompter/timelapse are video controls; PHOTO flash lives in the bottom quick row.
+        if (!photoMode) {
             HudIconButton(
                 icon = if (state.torchOn) Icons.Filled.FlashOn else Icons.Filled.FlashOff,
                 label = if (state.torchOn) "Flash on" else "Flash off",
@@ -72,16 +85,36 @@ fun TopBar(
                 icon = if (state.timelapseMode) Icons.Filled.Timelapse else Icons.Outlined.Timelapse,
                 label = "Timelapse", onClick = onTimelapse, active = state.timelapseMode, tint = if (state.timelapseMode) WarnAmber else com.twintake.camera.ui.theme.Muted,
             )
-            HudIconButton(
-                icon = Icons.Filled.Cameraswitch, label = "Flip camera", onClick = onFlip,
-                enabled = state.lensMode != LensMode.FRONT_BACK && !state.isRecording,
-            )
-            HudIconButton(
-                icon = Icons.Filled.Palette, label = "Photographic Styles", onClick = onStyles,
-                active = state.stylesOpen || state.stylePresetId != "standard",
-                tint = if (state.stylePresetId != "standard") WarnAmber else com.twintake.camera.ui.theme.Muted,
-            )
-            HudIconButton(icon = Icons.Filled.Settings, label = "Settings", onClick = onSettings)
+        }
+        HudIconButton(
+            icon = Icons.Filled.Cameraswitch, label = "Flip camera", onClick = onFlip,
+            enabled = state.lensMode != LensMode.FRONT_BACK && !state.isRecording && !state.photo.capturing,
+        )
+        HudIconButton(
+            icon = Icons.Filled.Palette, label = "Photographic Styles", onClick = onStyles,
+            active = state.stylesOpen || styleActive,
+            tint = if (styleActive) WarnAmber else com.twintake.camera.ui.theme.Muted,
+        )
+        HudIconButton(icon = Icons.Filled.Settings, label = "Settings", onClick = onSettings)
+    }
+
+    if (vertical) {
+        Column(
+            modifier = modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Badges()
+            Buttons()
+        }
+    } else {
+        Row(
+            modifier = modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Badges()
+            Row(verticalAlignment = Alignment.CenterVertically) { Buttons() }
         }
     }
 }

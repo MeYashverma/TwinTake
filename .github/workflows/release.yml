@@ -86,7 +86,10 @@ jobs:
             - Hardware-first OIS + EIS stabilization with opt-in software gyro EIS and horizon lock.
             - 0.5–100× zoom with a curved haptic dial, presets, and a wide-angle guide map.
             - Photographic Styles (live GL grade), full manual controls, Front/Back, pause/resume, review + lossless trim.
-            - Liquid-glass dark-first UI. 169/169 domain unit tests green.
+            - **Photo mode**: dual-aspect stills (9:16 + 16:9) in JPEG / HEIC / Ultra HDR, with genuine RAW-DNG.
+            - **Landscape HUD**: a designed wide layout (side rails + maximized viewfinder); rotation never reopens the camera.
+            - **Auto rotation fixed**: baked-sensor-transform devices stay upright in every orientation with the offset on Auto.
+            - Liquid-glass dark-first UI. 298/298 domain unit tests green.
 
             Website: https://meyashverma.github.io/TwinTake/
 

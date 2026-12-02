@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="844" height="390" viewBox="0 0 844 390" font-family="system-ui, sans-serif">
+  <!-- SCHEMATIC LAYOUT DIAGRAM (hand-authored) — NOT a device screenshot. Iteration 24 landscape rails. -->
+  <rect width="844" height="390" fill="#0A0A0B"/>
+  <!-- Left rail (context) -->
+  <rect x="0" y="0" width="80" height="390" fill="#101012"/>
+  <g fill="#232326">
+    <circle cx="40" cy="34" r="15"/><circle cx="40" cy="72" r="15"/><circle cx="40" cy="110" r="15"/>
+    <circle cx="40" cy="148" r="15"/><circle cx="40" cy="186" r="15"/>
+  </g>
+  <text x="40" y="38" fill="#F4F4F2" font-size="11" text-anchor="middle">4K</text>
+  <text x="40" y="76" fill="#F4F4F2" font-size="12" text-anchor="middle">⚡</text>
+  <text x="40" y="114" fill="#F4F4F2" font-size="12" text-anchor="middle">◐</text>
+  <text x="40" y="152" fill="#F4F4F2" font-size="12" text-anchor="middle">⟲</text>
+  <text x="40" y="190" fill="#F4F4F2" font-size="12" text-anchor="middle">⚙</text>
+  <rect x="10" y="300" width="60" height="22" rx="11" fill="#161618" stroke="#232326"/>
+  <text x="40" y="315" fill="#A3A3A0" font-size="9" text-anchor="middle">F/B</text>
+  <rect x="10" y="332" width="60" height="22" rx="11" fill="#161618" stroke="#232326"/>
+  <text x="40" y="347" fill="#A3A3A0" font-size="9" text-anchor="middle">Proj ▾</text>
+  <text x="40" y="378" fill="#3a3a3e" font-size="8" text-anchor="middle">context</text>
+  <!-- Center: maximized preview (full height), zoom arc floats over bottom -->
+  <rect x="88" y="8" width="668" height="374" rx="14" fill="#161618" stroke="#232326"/>
+  <rect x="96" y="16" width="652" height="358" rx="10" fill="#0f0f11"/>
+  <text x="422" y="180" fill="#3a3a3e" font-size="16" text-anchor="middle">MAXIMIZED VIEWFINDER</text>
+  <text x="422" y="202" fill="#3a3a3e" font-size="11" text-anchor="middle">16:9 gravity-upright · full height · isotropic</text>
+  <rect x="300" y="340" width="244" height="26" rx="13" fill="#161618" stroke="#232326" opacity="0.9"/>
+  <text x="422" y="357" fill="#A3A3A0" font-size="11" text-anchor="middle">1×  2×  5×  10×</text>
+  <!-- Right rail (control) -->
+  <rect x="764" y="0" width="80" height="390" fill="#101012"/>
+  <circle cx="804" cy="40" r="15" fill="#232326"/>
+  <text x="804" y="44" fill="#F4F4F2" font-size="12" text-anchor="middle">☰</text>
+  <text x="804" y="66" fill="#3a3a3e" font-size="8" text-anchor="middle">manual</text>
+  <!-- shutter -->
+  <circle cx="804" cy="150" r="34" fill="none" stroke="#F4F4F2" stroke-width="3"/>
+  <circle cx="804" cy="150" r="26" fill="#E5484D"/>
+  <!-- mode chips -->
+  <rect x="774" y="212" width="60" height="22" rx="11" fill="#161618" stroke="#232326"/>
+  <text x="804" y="227" fill="#F4F4F2" font-size="9" text-anchor="middle">PHOTO</text>
+  <rect x="774" y="240" width="60" height="22" rx="11" fill="#161618" stroke="#232326"/>
+  <text x="804" y="255" fill="#A3A3A0" font-size="9" text-anchor="middle">VIDEO</text>
+  <circle cx="804" cy="296" r="15" fill="#232326"/>
+  <text x="804" y="300" fill="#F4F4F2" font-size="12" text-anchor="middle">⧉</text>
+  <circle cx="804" cy="338" r="15" fill="#232326"/>
+  <text x="804" y="342" fill="#F4F4F2" font-size="12" text-anchor="middle">▢</text>
+  <text x="804" y="378" fill="#3a3a3e" font-size="8" text-anchor="middle">control</text>
+  <text x="422" y="384" fill="#3a3a3e" font-size="9" text-anchor="middle">schematic diagram — not a screenshot · works in both landscape directions</text>
+</svg>

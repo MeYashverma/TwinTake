@@ -2,28 +2,47 @@ package com.twintake.camera.ui.camera
 
 import android.app.Application
 import android.content.Context
+import android.hardware.display.DisplayManager
+import android.view.Display
 import android.view.OrientationEventListener
-import android.view.WindowManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.twintake.camera.TwinTakeApp
 import com.twintake.camera.camera.CameraEngine
+import com.twintake.camera.camera.CapabilityProbe
 import com.twintake.camera.camera.DeviceCapabilities
 import com.twintake.camera.camera.GyroStabilizer
 import com.twintake.camera.camera.ThermalMonitor
 import com.twintake.camera.domain.Bitrates
+import com.twintake.camera.domain.CameraSelection
+import com.twintake.camera.domain.CameraTarget
+import com.twintake.camera.domain.CaptureMode
+import com.twintake.camera.domain.HardwareZoomThrottle
+import com.twintake.camera.domain.ZoomInterp
 import com.twintake.camera.domain.CropGeometry
 import com.twintake.camera.domain.EisMath
 import com.twintake.camera.domain.FormatRequest
 import com.twintake.camera.domain.FormatSelection
+import com.twintake.camera.domain.GuideMap
 import com.twintake.camera.domain.LensMode
 import com.twintake.camera.domain.ManualState
+import com.twintake.camera.domain.PhotoAspects
+import com.twintake.camera.domain.PhotoFlash
+import com.twintake.camera.domain.PhotoFormat
+import com.twintake.camera.domain.PhotoFormatSelection
+import com.twintake.camera.domain.PhotoOutputPlanner
+import com.twintake.camera.domain.PhotoResolution
+import com.twintake.camera.domain.PhotoSettings
+import com.twintake.camera.domain.PhotographicStyle
 import com.twintake.camera.domain.Resolution
 import com.twintake.camera.domain.TimeFormat
 import com.twintake.camera.domain.ZoomModel
 import com.twintake.camera.domain.ZoomRange
 import com.twintake.camera.gl.RenderParams
 import com.twintake.camera.gl.RenderThread
+import com.twintake.camera.photo.PhotoCaptureEngine
+import com.twintake.camera.photo.PhotoCaptureResult
+import com.twintake.camera.photo.PhotoConfig
 import com.twintake.camera.record.AudioLevel
 import com.twintake.camera.record.DualRecorder
 import com.twintake.camera.record.RecorderState
@@ -42,6 +61,12 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     private val settingsRepo = container.settings
     private val projectsRepo = container.projects
     private val takesRepo = container.takes
+    private val photoSettingsRepo = container.photoSettings
+    private val photosRepo = container.photos
+    private val photoEngine = PhotoCaptureEngine(app, photosRepo)
+    private var photoCountdownJob: Job? = null
+    private var photoModeConfigured = false
+    private var lastModeRestored = false
 
     private val _state = MutableStateFlow(CameraUiState())
     val state: StateFlow<CameraUiState> = _state.asStateFlow()
@@ -53,12 +78,42 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     private lateinit var thermal: ThermalMonitor
     private var recorder: DualRecorder? = null
     private var orientationListener: OrientationEventListener? = null
-    private val windowManager = app.getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
-    /** Current display rotation in degrees (0 for the portrait-locked camera activity). */
-    private fun displayRotationDeg(): Int {
-        @Suppress("DEPRECATION")
-        return windowManager.defaultDisplay.rotation * 90
+    // Orientation (Iteration 24, fixed): the PREVIEW is drawn on a screen that now rotates with the
+    // device (fullSensor), so the authoritative "upright on screen" reference is the DISPLAY rotation —
+    // the canonical Camera2 preview source. The gravity accelerometer (quarterTurns) is kept as a
+    // fallback, but it can lag, sit in the hysteresis band, or stall, which mis-rotated the preview
+    // relative to the screen. We use ONE rotation source (display turns) — never display + gravity added
+    // (that would double-rotate). displayTurns == Surface.ROTATION_0..3 == the gravity bucket when the UI
+    // follows the device, so portrait is unchanged and landscape is correct in BOTH directions.
+    @Volatile private var displayTurns = 0
+    private var displayListener: DisplayManager.DisplayListener? = null
+
+    /** Read the current display rotation as quarter turns (0..3). This is the screen's actual orientation. */
+    private fun readDisplayTurns(): Int {
+        val dm = getApplication<Application>().getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return displayTurns
+        val display = dm.getDisplay(Display.DEFAULT_DISPLAY) ?: return displayTurns
+        return display.rotation   // Surface.ROTATION_0 / 90 / 180 / 270 -> 0 / 1 / 2 / 3
+    }
+
+    private fun setupDisplayRotation() {
+        displayTurns = readDisplayTurns()
+        val dm = getApplication<Application>().getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return
+        val listener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) {}
+            override fun onDisplayRemoved(displayId: Int) {}
+            override fun onDisplayChanged(displayId: Int) {
+                if (displayId == Display.DEFAULT_DISPLAY) {
+                    val t = readDisplayTurns()
+                    if (t != displayTurns) {
+                        android.util.Log.i("TwinTakeOrient", "display rotation -> $t (${t * 90} deg); gravity=${_state.value.quarterTurns}")
+                        displayTurns = t
+                    }
+                }
+            }
+        }
+        displayListener = listener
+        dm.registerDisplayListener(listener, android.os.Handler(android.os.Looper.getMainLooper()))
     }
 
     private var tickerJob: Job? = null
@@ -66,6 +121,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     private var targetZoom = 1f
     private var displayZoom = 1f
     private var lastHardwareZoom = -1f
+    // P3: rate-limit hardware-zoom repeating-request updates; P2: track the currently open camera config.
+    private val hardwareZoomThrottle = HardwareZoomThrottle()
+    private var openTarget = CameraTarget(LensMode.SINGLE, facingFront = false)
+    private var lastTickMs = 0L
     // Render-side low-pass of the gyro warp to remove frame-to-frame jitter (smooth, steady pans).
     private var smoothWarpDx = 0f
     private var smoothWarpDy = 0f
@@ -90,6 +149,17 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             projectsRepo.projects.collect { list -> _state.update { it.copy(projects = list) } }
+        }
+        viewModelScope.launch {
+            photoSettingsRepo.settings.collect { ps ->
+                _state.update { it.copy(photo = it.photo.copy(settings = ps)) }
+                // Restore the last-used mode once, after capabilities are ready.
+                if (!lastModeRestored && _state.value.capsReady) {
+                    lastModeRestored = true
+                    if (ps.lastMode == CaptureMode.PHOTO) setMode(CaptureMode.PHOTO)
+                }
+                refreshPhotoOptions()
+            }
         }
         viewModelScope.launch { awaitCapabilities() }
     }
@@ -124,6 +194,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         setupEngine(c)
+        refreshPhotoOptions()
+        if (!lastModeRestored) {
+            lastModeRestored = true
+            if (_state.value.photo.settings.lastMode == CaptureMode.PHOTO) setMode(CaptureMode.PHOTO)
+        }
     }
 
     private fun setupEngine(c: DeviceCapabilities) {
@@ -131,6 +206,15 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         render.start()
         engine = CameraEngine(getApplication(), c, render)
         engine.onError = { msg -> _state.update { it.copy(cameraError = msg) } }
+        // After every (re)open, restore the photo session if we're in PHOTO mode (flip/resume/launch).
+        engine.onOpened = {
+            viewModelScope.launch {
+                if (_state.value.mode == CaptureMode.PHOTO) {
+                    engine.setManual(_state.value.photo.settings.manual)
+                    reconfigurePhotoSession()
+                }
+            }
+        }
         engine.start()
         gyro = GyroStabilizer(getApplication())
         thermal = ThermalMonitor(getApplication())
@@ -139,24 +223,33 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         thermalGraceUntilMs = System.currentTimeMillis() + 8_000
         thermal.start(Executors.newSingleThreadExecutor())
         setupOrientation()
+        setupDisplayRotation()
         started = true
         val s = _state.value.settings
         if (s.keepManualControls) _state.update { it.copy(manual = s.savedManual) }
         applyRequest(FormatRequest(s.portraitRes, s.landscapeRes, s.fps, s.lensMode), reopen = false)
         if (_state.value.hasPermission) openCamera()
         startTicker()
+        // P0-E: save a developer capability diagnostic once at startup (app-external files). Never in the
+        // normal camera UI; also exposed live via the debug screen (cameraDiagnosticText).
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { CapabilityProbe.saveDiagnostic(getApplication(), CapabilityProbe.probeDiagnostics(getApplication())) }
+        }
     }
+
+    /** Developer capability diagnostic (P0-E), probed live for the debug screen. */
+    fun cameraDiagnosticText(): String =
+        runCatching { CapabilityProbe.probeDiagnostics(getApplication()).toText() }
+            .getOrElse { "Diagnostic unavailable: ${it.message}" }
 
     private fun setupOrientation() {
         orientationListener = object : OrientationEventListener(getApplication()) {
             override fun onOrientationChanged(orientation: Int) {
                 if (orientation == ORIENTATION_UNKNOWN) return
-                val turns = when {
-                    orientation >= 315 || orientation < 45 -> 0
-                    orientation < 135 -> 3
-                    orientation < 225 -> 2
-                    else -> 1
-                }
+                // Hysteresis (Iteration 24 P2): keep the current upright until the device is clearly
+                // (>=10 deg) into the next bucket, so noise near a 45 deg boundary never snaps the
+                // preview/photo 90 deg back and forth. A deliberate rotation still switches promptly.
+                val turns = com.twintake.camera.domain.Orientation.quarterTurnsStable(orientation, _state.value.quarterTurns)
                 if (turns != _state.value.quarterTurns) _state.update { it.copy(quarterTurns = turns) }
             }
         }.also { if (it.canDetectOrientation()) it.enable() }
@@ -212,6 +305,19 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         animatePan(targetX, targetY)
     }
 
+    /**
+     * Drag inside the guide map to pan the real digital crop toward the finger (P1). Direct (no animation)
+     * so it tracks the finger continuously; clamped to the pan room at the current zoom. WYSIWYG — the
+     * same pan drives the recorded/captured crop. Back-camera only (no mirror).
+     */
+    fun dragGuidePan(fx: Float, fy: Float) {
+        panJob?.cancel()
+        val zoom = _state.value.zoom
+        val tx = com.twintake.camera.domain.GuideMap.clampPan(fx - 0.5f, zoom)
+        val ty = com.twintake.camera.domain.GuideMap.clampPan(0.5f - fy, zoom)
+        _state.update { it.copy(guidePanX = tx, guidePanY = ty) }
+    }
+
     /** Smoothly move the crop pan toward a target (flicker-free, no camera restart). */
     private fun animatePan(tx: Float, ty: Float) {
         panJob?.cancel()
@@ -251,7 +357,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Layout Switcher (and the PiP expand icon): PiP <-> Split, in both camera modes. */
     fun toggleLayout() {
-        _state.update { it.copy(layout = if (it.layout == PreviewLayout.PIP) PreviewLayout.SPLIT else PreviewLayout.PIP) }
+        _state.update { it.copy(layout = it.layout.toggled()) }
     }
 
     /** Pinch-resize the PiP mini (aspect preserved, bounded). Persisted across mode/orientation. */
@@ -312,16 +418,21 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         if (!ok) return
         val c = caps ?: return
         val s = _state.value
-        val lens = if (s.facingFront) c.front else c.back
+        // Mode-aware camera selection (P2): PHOTO uses its own single-lens facing; VIDEO its own config.
+        val target = CameraSelection.targetFor(s.mode, s.photo.settings.photoFacingFront, s.lensMode, s.facingFront)
+        val lens = if (target.facingFront) c.front else c.back
         val need4k = s.resolved.portrait == Resolution.UHD4K || s.resolved.landscape == Resolution.UHD4K
         val size = com.twintake.camera.camera.CapabilityProbe.chooseStreamSize(lens ?: c.back!!, need4k, s.resolved.fps)
         streamW = size.width; streamH = size.height
         _state.update { it.copy(sensorW = size.width, sensorH = size.height) }
-        engine.open(s.lensMode, s.facingFront, size, s.resolved.fps, s.settings.stabilization)
+        engine.open(target.lensMode, target.facingFront, size, s.resolved.fps, s.settings.stabilization)
+        openTarget = target
+        hardwareZoomThrottle.reset()
         gyro.enabled = s.settings.stabilization
         gyro.horizonLock = s.settings.horizonLock
         gyro.zoomLock = s.settings.zoomLock
         gyro.start()
+        refreshPhotoOptions()
     }
 
     // ---- Format / lens ----
@@ -350,11 +461,22 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun flipCamera() {
-        if (_state.value.isRecording || _state.value.lensMode == LensMode.FRONT_BACK) return
-        val front = !_state.value.facingFront
-        _state.update { it.copy(facingFront = front) }
-        viewModelScope.launch { settingsRepo.update { it.copy(facingFront = front) } }
-        openCamera()
+        val s = _state.value
+        if (s.isRecording || s.photo.capturing) return
+        if (s.mode == CaptureMode.PHOTO) {
+            // Photo has its OWN facing, independent of video. Reopen the single photo camera at it.
+            val front = !s.photo.settings.photoFacingFront
+            _state.update { it.copy(photo = it.photo.copy(settings = it.photo.settings.copy(photoFacingFront = front))) }
+            viewModelScope.launch { photoSettingsRepo.update { it.copy(photoFacingFront = front) } }
+            photoModeConfigured = false
+            openCamera()
+        } else {
+            if (s.lensMode == LensMode.FRONT_BACK) return
+            val front = !s.facingFront
+            _state.update { it.copy(facingFront = front) }
+            viewModelScope.launch { settingsRepo.update { it.copy(facingFront = front) } }
+            openCamera()
+        }
     }
 
     fun toggleFormatDrawer() = _state.update { it.copy(formatDrawerOpen = !it.formatDrawerOpen, manualDrawerOpen = false) }
@@ -419,12 +541,12 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     fun tapFocusPreview(nx: Float, ny: Float, windowAspect: Float) {
         _state.update { it.copy(focusTap = FocusTap(nx, ny, System.currentTimeMillis())) }
         val s = _state.value
-        val primaryFront = s.facingFront && s.lensMode != LensMode.FRONT_BACK
+        val primaryFront = s.activeFacingFront && !s.activeFrontBack
         // Front single-lens AF regions are not wired to the front session; keep its continuous AF.
         if (primaryFront) return
         val p = render.params
         val baked = render.backBakedRotation
-        val shaderRot = com.twintake.camera.domain.Orientation.appliedRotation(p.rotationPortrait, baked, p.rotationOffset)
+        val shaderRot = com.twintake.camera.domain.Orientation.appliedRotation(p.rotationPortrait, baked, p.rotationOffset, p.sensorOrientation)
         val aspectRot = com.twintake.camera.domain.Orientation.aspectRotation(p.rotationPortrait, baked, p.rotationOffset)
         val guardInset = maxOf(p.eisInset, EisMath.EDGE_GUARD_INSET)
         val fullAspect = CropGeometry.screenAspect(CropGeometry.Rect(0f, 0f, 1f, 1f), p.sensorW, p.sensorH, aspectRot)
@@ -439,9 +561,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     /** Tap on the full-screen viewfinder: nx/ny are normalized within the upright sensor viewport. */
     fun tapFocusFullScreen(nx: Float, ny: Float) {
         val s = _state.value
-        val primaryFront = s.facingFront && s.lensMode != LensMode.FRONT_BACK
+        val primaryFront = s.activeFacingFront && !s.activeFrontBack
         val sensorOrientation = (if (primaryFront) caps?.front?.sensorOrientation else caps?.back?.sensorOrientation) ?: 90
-        val rot = (CropGeometry.outputRotation(sensorOrientation, primaryFront, s.quarterTurns, displayRotationDeg()) + s.settings.rotationOffset) % 360
+        // Display-referenced rotation (Iteration 24 fix): matches the preview the user tapped.
+        val turns = if (displayTurns in 0..3) displayTurns else s.quarterTurns
+        val rot = (CropGeometry.outputRotation(sensorOrientation, primaryFront, turns, 0) + s.settings.rotationOffset) % 360
         val sx: Float; val sy: Float
         when (rot) {
             90 -> { sx = ny; sy = 1f - nx }
@@ -478,6 +602,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onShutter() {
         val s = _state.value
+        if (s.mode == CaptureMode.PHOTO) { onPhotoShutter(); return }
         when {
             s.isRecording -> stopRecording()
             s.countdown != null -> { countdownJob?.cancel(); _state.update { it.copy(countdown = null) } }
@@ -628,30 +753,35 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         // values are pushed to the UI StateFlow below; render.params stays @Volatile at full rate.
         tickerJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default) {
             var storageTick = 0
+            var displayPollTick = 0
             var lastZoomPushed = -1f
             var lastLevelPush = 0L
             var lastElapsed = -1L
             var lastMapAspect = -1f
+            lastTickMs = System.currentTimeMillis()
             while (true) {
                 // Idle while backgrounded (camera closed) to avoid wasted CPU / heat.
-                if (!appInForeground) { delay(250); continue }
+                if (!appInForeground) { delay(250); lastTickMs = System.currentTimeMillis(); continue }
                 val s = _state.value
-                // Smooth zoom toward target.
-                displayZoom += (targetZoom - displayZoom) * 0.25f
-                if (kotlin.math.abs(displayZoom - targetZoom) < 0.01f) displayZoom = targetZoom
+                val nowMs = System.currentTimeMillis()
+                val dt = (nowMs - lastTickMs).coerceIn(1L, 100L) / 1000f
+                lastTickMs = nowMs
+                // P3: dt-aware render-zoom easing — identical feel at any loop rate (no timing jitter).
+                displayZoom = ZoomInterp.step(displayZoom, targetZoom, dt)
                 val c = caps
-                val frontBack = s.lensMode == LensMode.FRONT_BACK
-                val primaryFront = s.facingFront && !frontBack
+                val frontBack = s.activeFrontBack
+                val primaryFront = s.activeFacingFront && !frontBack
                 val lens = if (primaryFront) c?.front else c?.back
                 val hwMin = lens?.zoomMin ?: 1f
                 val hwMax = lens?.zoomMax ?: 1f
-                // In the tracker range keep the SENSOR feed WIDE (hardware at min) and carry the zoom
-                // digitally in GL, so the same texture yields a genuine live wide overview AND the zoomed
-                // primary. Total zoom (hardware*digital) is unchanged, so the primary framing is continuous.
-                val trackerOn = ZoomModel.showPipTracker(displayZoom) && !frontBack
+                // P1: the guide engages early (hysteresis). In the guide zone keep the SENSOR feed WIDE
+                // (hardware at min) and carry zoom digitally in GL, so the same texture yields a genuine
+                // live wide overview AND the zoomed primary. Total zoom is unchanged → framing continuous.
+                val trackerOn = ZoomModel.guideActive(displayZoom, s.showPipTracker) && !frontBack
                 val split = if (trackerOn) com.twintake.camera.domain.ZoomSplit(hwMin, (displayZoom / hwMin).coerceAtLeast(1f))
                     else ZoomModel.split(displayZoom, hwMin, hwMax)
-                if (::engine.isInitialized && kotlin.math.abs(split.hardware - lastHardwareZoom) > 0.005f) {
+                // P3: coalesced + rate-limited hardware zoom (no 60 Hz repeating-request flood).
+                if (::engine.isInitialized && hardwareZoomThrottle.shouldPush(split.hardware, nowMs)) {
                     engine.setHardwareZoom(split.hardware)
                     lastHardwareZoom = split.hardware
                 }
@@ -676,11 +806,20 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 smoothWarpRoll += ((if (useSoftwareEis) warp.rollDeg else 0f) - smoothWarpRoll) * wA
                 // Reserve crop headroom only when the software warp is actually applied.
                 val eisInset = if (useSoftwareEis) EisMath.margin(s.settings.horizonLock, ZoomModel.zoomLockActive(displayZoom, s.settings.zoomLock)) else 0f
-                val turns = s.quarterTurns
-                val displayRot = displayRotationDeg()
+                // Display-referenced orientation (Iteration 24 fix): the screen rotates with the device, so
+                // the DISPLAY rotation is the single authoritative source for "upright on screen". Using the
+                // gravity accelerometer alone mis-rotated the preview when it lagged / sat in the hysteresis
+                // band. displayTurns tracks the actual screen orientation (both landscape directions), so the
+                // preview, encoders, level and horizon lock all stay upright. ONE source — never added to
+                // gravity (that double-rotates). Falls back to the gravity bucket only if display is unreadable.
+                // Safety net: re-read the display rotation ~2x/sec so the preview stays correct even if a
+                // device ever drops a DisplayListener callback (the reported "rotation doesn't update" bug).
+                if (displayPollTick++ % 30 == 0) displayTurns = readDisplayTurns()
+                val turns = if (displayTurns in 0..3) displayTurns else s.quarterTurns
+                gyro.quarterTurns = turns
                 val sensorOrientation = lens?.sensorOrientation ?: 90
-                val rot = CropGeometry.outputRotation(sensorOrientation, primaryFront, turns, displayRot)
-                val frontRot = CropGeometry.outputRotation(c?.front?.sensorOrientation ?: 270, true, turns, displayRot)
+                val rot = CropGeometry.outputRotation(sensorOrientation, primaryFront, turns, 0)
+                val frontRot = CropGeometry.outputRotation(c?.front?.sensorOrientation ?: 270, true, turns, 0)
                 // Upright full-feed aspect for the guide-map window: sizing the overview to THIS aspect
                 // makes its cover-fit a no-op (full wide scene shown) and the tap->pan mapping exact,
                 // on every HAL (baked or not). Matches RenderThread.drawGuideMap's fullAspect.
@@ -693,10 +832,12 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     portraitCrop = CropGeometry.portraitCrop(streamW, streamH, turns),
                     landscapeCrop = CropGeometry.landscapeCrop(streamW, streamH, turns),
                     rotationPortrait = rot, rotationLandscape = rot,
+                    sensorOrientation = sensorOrientation,
+                    frontSensorOrientation = c?.front?.sensorOrientation ?: 270,
                     glScale = split.glCropScale,
                     eisDx = smoothWarpDx, eisDy = smoothWarpDy, eisInset = eisInset, rollDeg = smoothWarpRoll,
                     mirror = primaryFront && s.settings.mirrorFront,
-                    blur = s.manual.blur,
+                    blur = if (s.mode == CaptureMode.PHOTO) s.photo.settings.manual.blur else s.manual.blur,
                     sharpen = ZoomModel.outputSharpen(displayZoom),
                     landscapeEnabled = s.resolved.dualFile,
                     frontBackMode = frontBack,
@@ -709,13 +850,14 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     // so it auto-shrinks on zoom-out and resets to 0 on camera switch / below 15x.
                     panX = if (trackerOn) com.twintake.camera.domain.GuideMap.clampPan(s.guidePanX, displayZoom) else 0f,
                     panY = if (trackerOn) com.twintake.camera.domain.GuideMap.clampPan(s.guidePanY, displayZoom) else 0f,
-                    style = com.twintake.camera.domain.PhotographicStyle.resolve(s.stylePresetId, s.stylePadX, s.stylePadY, s.styleUndertone),
+                    style = if (s.mode == CaptureMode.PHOTO) s.photo.settings.style
+                    else PhotographicStyle.resolve(s.stylePresetId, s.stylePadX, s.stylePadY, s.styleUndertone),
                 )
                 // Throttle UI recomposition: push zoom only while it actually changes (zoom animation),
                 // the level at ~12Hz, and elapsed only when the second ticks. At idle this pushes almost
                 // nothing, so the HUD/controls don't recompose at 60Hz (the 4K UI-lag fix).
                 val now = System.currentTimeMillis()
-                val tracker = ZoomModel.showPipTracker(displayZoom)
+                val tracker = ZoomModel.guideActive(displayZoom, s.showPipTracker)
                 val elapsed = recorder?.elapsedSeconds()
                 val zoomChanged = kotlin.math.abs(displayZoom - lastZoomPushed) > 0.005f
                 val levelDue = now - lastLevelPush >= 80
@@ -728,9 +870,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                             zoom = displayZoom,
                             showPipTracker = tracker,
                             guideMapAspect = mapAspect,
-                            // Remap the gravity roll to the upright UI orientation so portrait AND
-                            // landscape read 0 when level (P6). Invalid near face-up/down.
-                            levelRollDeg = com.twintake.camera.domain.LevelMath.forDisplay(warp.levelRollDeg, turns, displayRot),
+                            // Remap the gravity roll to the upright preview frame so portrait AND
+                            // landscape read 0 when level (P6). Gravity-referenced via turns only (A3).
+                            // Invalid near face-up/down.
+                            levelRollDeg = com.twintake.camera.domain.LevelMath.forDisplay(warp.levelRollDeg, turns, 0),
                             levelValid = warp.levelValid,
                             elapsedSeconds = elapsed ?: it.elapsedSeconds,
                         )
@@ -756,13 +899,215 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---- PHOTO mode ----
+
+    /** Switch PHOTO/VIDEO. Reconfigures the session on the open device (no reopen); blocked while busy. */
+    fun setMode(mode: CaptureMode) {
+        val s = _state.value
+        if (s.isRecording || s.photo.capturing || s.mode == mode) return
+        _state.update {
+            it.copy(mode = mode, formatDrawerOpen = false, manualDrawerOpen = false, photo = it.photo.copy(settingsOpen = false))
+        }
+        viewModelScope.launch { photoSettingsRepo.update { it.copy(lastMode = mode) } }
+        if (::engine.isInitialized) {
+            // P2: re-select the correct camera. Front/Back <-> single (or a facing change) changes the
+            // open device set, so it must REOPEN — never reuse the video session's stale device/routing.
+            val target = CameraSelection.targetFor(mode, s.photo.settings.photoFacingFront, s.lensMode, s.facingFront)
+            if (CameraSelection.reopenNeeded(openTarget, target)) {
+                photoModeConfigured = false
+                if (mode == CaptureMode.VIDEO) photoEngine.closeReaders()
+                openCamera()   // mode-aware; engine.onOpened reconfigures the photo session when PHOTO
+            } else if (mode == CaptureMode.PHOTO) {
+                engine.setManual(s.photo.settings.manual)   // preview reflects photo manual controls
+                reconfigurePhotoSession()
+            } else {
+                engine.enterVideoMode()
+                photoEngine.closeReaders()
+                photoModeConfigured = false
+                engine.setManual(s.manual)                  // restore video manual controls
+            }
+        }
+        refreshPhotoOptions()
+    }
+
+    /** Build the per-capture config from live zoom/orientation/style so the still matches the preview. */
+    private fun currentPhotoConfig(): PhotoConfig? {
+        val c = caps ?: return null
+        val s = _state.value
+        val front = s.activeFacingFront
+        val lens = (if (front) c.front else c.back) ?: return null
+        val ps = s.photo.settings
+        val resolved = PhotoFormatSelection.resolve(ps.resolution, ps.format, ps.rawEnabled, lens.photo)
+        val hwMin = lens.zoomMin
+        val hwMax = lens.zoomMax
+        val trackerOn = ZoomModel.guideActive(displayZoom, s.showPipTracker) && !s.activeFrontBack
+        val split = if (trackerOn) com.twintake.camera.domain.ZoomSplit(hwMin, (displayZoom / hwMin).coerceAtLeast(1f))
+        else ZoomModel.split(displayZoom, hwMin, hwMax)
+        return PhotoConfig(
+            captureSize = resolved.captureSize,
+            format = resolved.format,
+            rawEnabled = resolved.rawEnabled,
+            rawSize = if (resolved.rawEnabled) lens.photo.maxRaw else null,
+            aspects = ps.aspects,
+            flash = ps.flash,
+            sensorOrientation = lens.sensorOrientation,
+            front = front,
+            mirrorFront = s.settings.mirrorFront,
+            quarterTurns = if (displayTurns in 0..3) displayTurns else s.quarterTurns,
+            // Display-referenced upright still (Iteration 24 fix): matches the preview exactly (WYSIWYG).
+            // The display rotation is the single source; it is NOT added to gravity (would double-rotate).
+            displayRotationDeg = 0,
+            glScale = split.glCropScale,
+            panX = if (trackerOn) GuideMap.clampPan(s.guidePanX, displayZoom) else 0f,
+            panY = if (trackerOn) GuideMap.clampPan(s.guidePanY, displayZoom) else 0f,
+            style = ps.style,
+            keepOriginal = ps.keepOriginal,
+        )
+    }
+
+    /** (Re)create the JPEG reader for the current resolution and add it to the camera session. */
+    private fun reconfigurePhotoSession() {
+        if (!::engine.isInitialized || !_state.value.hasPermission) return
+        val config = currentPhotoConfig() ?: return
+        val surfaces = photoEngine.configure(config, engine.currentCharacteristics())
+        engine.enterPhotoMode(surfaces)
+        photoModeConfigured = true
+    }
+
+    /** Recompute the resolution choices + disabled-option reasons for the active lens. */
+    private fun refreshPhotoOptions() {
+        val c = caps ?: return
+        val s = _state.value
+        val lens = if (s.activeFacingFront) c.front else c.back
+        val photoCaps = lens?.photo ?: return
+        val ps = s.photo.settings
+        val resolved = PhotoFormatSelection.resolve(ps.resolution, ps.format, ps.rawEnabled, photoCaps)
+        _state.update {
+            it.copy(photo = it.photo.copy(
+                resolutionChoices = PhotoFormatSelection.resolutionChoices(photoCaps),
+                disabledOptions = PhotoFormatSelection.disabledOptions(photoCaps),
+                formatOptions = PhotoFormatSelection.formatOptions(photoCaps),
+                rawAvailable = !PhotoFormatSelection.disabledOptions(photoCaps).containsKey("raw"),
+                photoNotes = resolved.notes,
+            ))
+        }
+    }
+
+    fun onPhotoShutter() {
+        val s = _state.value
+        if (s.photo.capturing || !s.hasPermission) return
+        if (s.countdown != null) { photoCountdownJob?.cancel(); _state.update { it.copy(countdown = null) }; return }
+        val timer = s.photo.settings.timerSeconds
+        if (timer > 0) startPhotoCountdown(timer) else doPhotoCapture()
+    }
+
+    private fun startPhotoCountdown(seconds: Int) {
+        photoCountdownJob?.cancel()
+        photoCountdownJob = viewModelScope.launch {
+            for (i in seconds downTo 1) { _state.update { it.copy(countdown = i) }; delay(1000) }
+            _state.update { it.copy(countdown = null) }
+            doPhotoCapture()
+        }
+    }
+
+    private fun doPhotoCapture() {
+        val s = _state.value
+        if (s.photo.capturing) return
+        val config = currentPhotoConfig()
+        if (config == null) { _state.update { it.copy(photo = it.photo.copy(photoError = "Camera not ready")) }; return }
+        if (!photoModeConfigured) reconfigurePhotoSession()
+        val ps = s.photo.settings
+        viewModelScope.launch {
+            val takeNumber = projectsRepo.nextTakeNumber(s.project)
+            val plan = PhotoOutputPlanner.plan(
+                s.project, takeNumber, ps.aspects, config.format, config.rawEnabled, ps.keepOriginal,
+                config.style, s.settings.dateTimeInFilenames, System.currentTimeMillis(),
+            )
+            val armed = photoEngine.beginCapture(config, plan, ps.saveToGallery) { result -> handlePhotoResult(result) }
+            if (!armed) return@launch
+            _state.update { it.copy(photo = it.photo.copy(capturing = true, photoError = null)) }
+            val jpegSurface = photoEngine.jpegSurface
+            if (jpegSurface == null) { photoEngine.captureFailed("No photo surface"); return@launch }
+            engine.capturePhoto(
+                config, jpegSurface, photoEngine.rawSurface,
+                onCaptureResult = { result -> photoEngine.onCaptureResult(result) },
+                onError = { msg -> photoEngine.captureFailed(msg) },
+            )
+        }
+    }
+
+    private fun handlePhotoResult(result: PhotoCaptureResult) {
+        if (result.success) {
+            val payload = PhotoReviewPayload(result.portrait, result.landscape, result.rawFile, result.project, result.takeNumber)
+            // Don't auto-open the viewer (photos are often shot in succession); update the thumbnail.
+            _state.update { it.copy(photo = it.photo.copy(capturing = false, saving = false, lastPhoto = payload)) }
+        } else {
+            _state.update { it.copy(photo = it.photo.copy(capturing = false, saving = false, photoError = result.error ?: "Photo failed")) }
+        }
+    }
+
+    // Photo preference setters (separate persistence; resolution reconfigures the reader).
+    private fun updatePhotoSettings(reconfigure: Boolean = false, transform: (PhotoSettings) -> PhotoSettings) {
+        val next = transform(_state.value.photo.settings)
+        _state.update { it.copy(photo = it.photo.copy(settings = next)) }
+        viewModelScope.launch { photoSettingsRepo.update { next } }
+        refreshPhotoOptions()
+        if (reconfigure && _state.value.mode == CaptureMode.PHOTO) reconfigurePhotoSession()
+    }
+
+    fun setPhotoAspects(a: PhotoAspects) = updatePhotoSettings { it.copy(aspects = a) }
+    fun setPhotoResolution(r: PhotoResolution) = updatePhotoSettings(reconfigure = true) { it.copy(resolution = r) }
+    // Format/RAW change the capture streams (JPEG_R reader, RAW reader), so reconfigure the session.
+    fun setPhotoFormat(f: PhotoFormat) = updatePhotoSettings(reconfigure = true) { it.copy(format = f) }
+    fun setPhotoRaw(v: Boolean) = updatePhotoSettings(reconfigure = true) { it.copy(rawEnabled = v) }
+    fun setPhotoFlash(f: PhotoFlash) = updatePhotoSettings { it.copy(flash = f) }
+    fun cyclePhotoFlash() = updatePhotoSettings {
+        val next = when (it.flash) { PhotoFlash.OFF -> PhotoFlash.ON; PhotoFlash.ON -> PhotoFlash.AUTO; PhotoFlash.AUTO -> PhotoFlash.OFF }
+        it.copy(flash = next)
+    }
+    fun setPhotoTimer(t: Int) = updatePhotoSettings { it.copy(timerSeconds = if (t in PhotoSettings.TIMER_OPTIONS) t else 0) }
+    fun cyclePhotoTimer() = updatePhotoSettings {
+        val opts = PhotoSettings.TIMER_OPTIONS
+        val next = opts[(opts.indexOf(it.timerSeconds).coerceAtLeast(0) + 1) % opts.size]
+        it.copy(timerSeconds = next)
+    }
+    fun setPhotoSaveToGallery(v: Boolean) = updatePhotoSettings { it.copy(saveToGallery = v) }
+    fun setPhotoKeepOriginal(v: Boolean) = updatePhotoSettings { it.copy(keepOriginal = v) }
+    fun togglePhotoGrid() = updatePhotoSettings { it.copy(grid = !it.grid) }
+    fun togglePhotoSettings() = _state.update { it.copy(photo = it.photo.copy(settingsOpen = !it.photo.settingsOpen)) }
+
+    fun updatePhotoManual(transform: (ManualState) -> ManualState) {
+        val next = transform(_state.value.photo.settings.manual)
+        updatePhotoSettings { it.copy(manual = next) }
+        if (_state.value.mode == CaptureMode.PHOTO && ::engine.isInitialized) engine.setManual(next)
+    }
+    fun resetPhotoManual() {
+        updatePhotoSettings { it.copy(manual = ManualState()) }
+        if (_state.value.mode == CaptureMode.PHOTO && ::engine.isInitialized) engine.setManual(ManualState())
+    }
+    fun setPhotoStylePreset(id: String) = updatePhotoSettings { it.copy(stylePresetId = id) }
+    fun setPhotoStylePad(x: Float, y: Float) = updatePhotoSettings { it.copy(stylePadX = x, stylePadY = y) }
+    fun setPhotoStyleUndertone(v: Float) = updatePhotoSettings { it.copy(styleUndertone = v) }
+
+    fun consumePhotoReview() = _state.update { it.copy(photo = it.photo.copy(reviewPayload = null)) }
+    fun openLastPhoto() {
+        val p = _state.value.photo.lastPhoto ?: return
+        _state.update { it.copy(photo = it.photo.copy(reviewPayload = p)) }
+    }
+    fun dismissPhotoError() = _state.update { it.copy(photo = it.photo.copy(photoError = null)) }
+
     override fun onCleared() {
         tickerJob?.cancel()
         countdownJob?.cancel()
+        photoCountdownJob?.cancel()
         orientationListener?.disable()
+        displayListener?.let { l ->
+            (getApplication<Application>().getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager)?.unregisterDisplayListener(l)
+        }
         if (::thermal.isInitialized) thermal.stop()
         if (::gyro.isInitialized) gyro.stop()
         recorder?.stop()
+        photoEngine.release()
         if (::engine.isInitialized) engine.release()
         render.release()
         super.onCleared()

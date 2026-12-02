@@ -41,6 +41,19 @@ object ZoomModel {
     val PRESETS = listOf(1f, 2f, 5f, 10f, 30f, 100f)
 
     /**
+     * Dynamic zoom guide (P1, Iteration 23). The guide engages early so it communicates framing as zoom
+     * rises from low→high, not only past 15x. In the guide zone the sensor feed is kept WIDE (hardware
+     * at min) and zoom is carried digitally in GL, so the overview is the genuine wide scene. On the
+     * digital-only target device this costs no optical quality. Hysteresis prevents boundary flicker.
+     */
+    const val GUIDE_THRESHOLD = 2f
+    const val GUIDE_RELEASE = 1.7f
+
+    /** Hysteresis-aware guide activation: engage at [GUIDE_THRESHOLD], release below [GUIDE_RELEASE]. */
+    fun guideActive(total: Float, wasActive: Boolean): Boolean =
+        if (wasActive) total >= GUIDE_RELEASE else total >= GUIDE_THRESHOLD
+
+    /**
      * @param total user-facing zoom (dial range min..MAX_ZOOM)
      * @param hardwareMin CONTROL_ZOOM_RATIO_RANGE lower bound (0.5 on ultrawide logical cameras)
      * @param hardwareMax CONTROL_ZOOM_RATIO_RANGE upper bound (optical+digital the HAL offers)

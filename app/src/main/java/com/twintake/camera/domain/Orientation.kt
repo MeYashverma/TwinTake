@@ -37,23 +37,61 @@ object Orientation {
 
     /**
      * The rotation to actually apply in the shader.
-     * @param desired upright rotation from sensor characteristics (deg, clockwise)
-     * @param stHasBaked whether the ST transform already contains the sensor orientation
+     * @param desired upright rotation from sensor characteristics (deg, clockwise) = sensorOrientation
+     *   ∓ deviceRotation (see [CropGeometry.outputRotation])
+     * @param stHasBaked whether the ST transform already contains the SENSOR orientation
      * @param calibration user per-device offset (deg), always applied on top
+     * @param sensorOrientation the camera's SENSOR_ORIENTATION, needed to separate the device rotation
+     *   from the sensor mounting when the ST bakes the latter
      */
-    fun appliedRotation(desired: Int, stHasBaked: Boolean, calibration: Int): Int {
-        val base = if (stHasBaked) 0 else desired
+    fun appliedRotation(desired: Int, stHasBaked: Boolean, calibration: Int, sensorOrientation: Int): Int {
+        // When the ST transform bakes the SENSOR orientation we must STILL apply the DEVICE rotation, or
+        // the preview never turns with the device/display — it stays stuck at the sensor upright and is
+        // 90° off in landscape (the reported bug). `desired` = sensorOrientation ∓ deviceRotation, so the
+        // device part is `desired − sensorOrientation`. Previously this returned only `calibration`,
+        // dropping the device rotation entirely. Non-baked path is unchanged (apply the full desired).
+        val base = if (stHasBaked) desired - sensorOrientation else desired
         return norm(base + calibration)
     }
 
     /**
-     * The TOTAL on-screen rotation used for aspect/crop math: the shader rotation plus the quarter-turn
-     * the SurfaceTexture transform bakes in when [stHasBaked]. A baked rotation is 90/270 (odd), so +90
-     * gives the correct axis-swap parity. This guarantees the center-crop uses the same orientation the
-     * image is actually displayed in — fixing squash when a HAL pre-rotates the buffer.
+     * The TOTAL on-screen rotation used for aspect/crop math. Whether or not the ST bakes the sensor
+     * orientation, the viewer sees `desired + calibration` (baked sensor + shader device-part sums back to
+     * `desired`). Using this directly guarantees the center-crop/cover uses the same orientation the image
+     * is actually displayed in, for rear AND front, in every device orientation. [stHasBaked] is kept for
+     * call-site compatibility but no longer changes the result.
      */
     fun aspectRotation(desired: Int, stHasBaked: Boolean, calibration: Int): Int =
-        norm(appliedRotation(desired, stHasBaked, calibration) + if (stHasBaked) 90 else 0)
+        norm(desired + calibration)
+
+    /**
+     * Raw gravity-orientation bucket (Iteration 24 P2). [orientationDeg] is the
+     * OrientationEventListener angle (0 = natural portrait, 90/180/270 = the three other uprights).
+     * Returns the quarter-turn count used by [CropGeometry.outputRotation].
+     */
+    fun quarterTurnsFor(orientationDeg: Int): Int = when {
+        orientationDeg >= 315 || orientationDeg < 45 -> 0
+        orientationDeg < 135 -> 3
+        orientationDeg < 225 -> 2
+        else -> 1
+    }
+
+    /**
+     * Hysteresis bucket (Iteration 24 P2): a small tilt must never flip the whole image between
+     * uprights. The raw buckets switch at exact 45° boundaries, so sensor noise while the phone sits
+     * near a boundary (e.g. 44°–46°) would snap the preview 90° back and forth. We keep the CURRENT
+     * bucket until the angle is at least [hysteresisDeg] degrees INTO the neighbouring bucket — a
+     * deliberate rotation still switches promptly, but jitter around a boundary cannot. Symmetric in
+     * both directions and across the 0°/360° wrap.
+     */
+    fun quarterTurnsStable(orientationDeg: Int, currentTurns: Int, hysteresisDeg: Int = 10): Int {
+        val raw = quarterTurnsFor(orientationDeg)
+        if (raw == currentTurns) return currentTurns
+        val center = when (currentTurns) { 0 -> 0; 3 -> 90; 2 -> 180; else -> 270 }
+        // Shortest angular distance (0..180) from the current bucket's center, wrapping at 360.
+        val dist = abs(((orientationDeg - center + 540) % 360) - 180)
+        return if (dist < 45 + hysteresisDeg) currentTurns else raw
+    }
 
     private fun norm(deg: Int): Int = ((deg % 360) + 360) % 360
 }

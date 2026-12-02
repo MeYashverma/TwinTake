@@ -10,6 +10,11 @@ data class RenderParams(
     val landscapeCrop: CropGeometry.Rect = CropGeometry.landscapeCrop(1920, 1440),
     val rotationPortrait: Int = 90,
     val rotationLandscape: Int = 90,
+    // Camera SENSOR_ORIENTATION (back + front). Needed so that when a HAL bakes the sensor rotation into
+    // the SurfaceTexture transform, the shader still applies the DEVICE rotation (desired − sensor) and the
+    // preview turns with the display instead of staying stuck 90° off in landscape (Iteration 24 fix).
+    val sensorOrientation: Int = 90,
+    val frontSensorOrientation: Int = 270,
     val glScale: Float = 1f,
     val eisDx: Float = 0f,
     val eisDy: Float = 0f,

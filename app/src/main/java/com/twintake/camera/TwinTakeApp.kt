@@ -3,6 +3,8 @@ package com.twintake.camera
 import android.app.Application
 import com.twintake.camera.camera.CapabilityProbe
 import com.twintake.camera.camera.DeviceCapabilities
+import com.twintake.camera.data.PhotoRepository
+import com.twintake.camera.data.PhotoSettingsRepository
 import com.twintake.camera.data.ProjectRepository
 import com.twintake.camera.data.SettingsRepository
 import com.twintake.camera.data.TakeRepository
@@ -22,6 +24,8 @@ class AppContainer(private val app: Application) {
     val settings = SettingsRepository(app)
     val projects = ProjectRepository(app)
     val takes = TakeRepository(app)
+    val photoSettings = PhotoSettingsRepository(app)
+    val photos = PhotoRepository(app)
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     @Volatile
@@ -37,6 +41,7 @@ class AppContainer(private val app: Application) {
                 null
             }
             runCatching { takes.cleanupOrphans() }
+            runCatching { photos.cleanupOrphans() }
         }
     }
 }

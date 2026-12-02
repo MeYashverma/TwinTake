@@ -30,11 +30,20 @@ object TexTransform {
         calibration: Int = 0,
         uvScaleX: Float = 1f,
         uvScaleY: Float = 1f,
+        // Viewport width/height. The horizon roll is applied in SCREEN-pixel space (isotropic) using this
+        // aspect, so it never squeezes the image (Iteration 24 P1). Defaults to 1 (square) for callers that
+        // pass rollDeg = 0 (guide overview, encoders without roll).
+        outputAspect: Float = 1f,
+        // Camera SENSOR_ORIENTATION. When the ST transform bakes the sensor rotation, the shader must still
+        // apply the DEVICE rotation (rotationDeg − sensorOrientation) so the image turns with the display
+        // instead of staying stuck 90° off in landscape (Iteration 24 fix).
+        sensorOrientation: Int,
     ): FloatArray {
-        // Use the ST transform as-is when it already carries the sensor orientation; otherwise apply
-        // the desired upright rotation. The user calibration offset is always added. Horizon roll on top.
-        val upright = Orientation.appliedRotation(rotationDeg, Orientation.stHasBakedRotation(st), calibration)
-        val theta = Math.toRadians((upright + rollDeg).toDouble())
+        // Use the ST transform as-is for the SENSOR part when it already carries it, but STILL apply the
+        // device rotation; otherwise apply the full desired upright rotation. The user calibration offset is
+        // always added. The horizon roll is applied SEPARATELY in screen space below so it stays isotropic.
+        val upright = Orientation.appliedRotation(rotationDeg, Orientation.stHasBakedRotation(st), calibration, sensorOrientation)
+        val theta = Math.toRadians(upright.toDouble())
         val c = cos(theta).toFloat()
         val s = sin(theta).toFloat()
         // Reserve headroom so the EIS warp / horizon roll never samples outside the buffer.
@@ -57,18 +66,28 @@ object TexTransform {
         a[13] = cy - 0.5f * hc * s - 0.5f * hc * c + eisDy
         a[15] = 1f
 
+        // Horizon roll in SCREEN-pixel space (Iteration 24 P1): rotate the output quad about its center by
+        // rollDeg, conjugated by the viewport aspect so it is isotropic (a circle stays a circle). Applied
+        // to the quad FIRST, before the cover UV scale and the upright texture transform. Identity at 0.
+        val withRoll = if (rollDeg != 0f) {
+            val rMat = com.twintake.camera.domain.SamplerRoll.build(rollDeg, outputAspect)
+            val a2 = FloatArray(16)
+            Matrix.multiplyMM(a2, 0, a, 0, rMat, 0)
+            a2
+        } else a
+
         // Exact center-crop UV scaling (CropGeometry.coverUvScale): scale the output quad about 0.5 in
         // SCREEN space so the displayed image fills the viewport with 1:1 proportions (cover, never
-        // stretch). Applied first (to the quad), before rotation/zoom/EIS and the ST buffer transform.
+        // stretch). Applied to the quad before rotation/zoom/EIS and the ST buffer transform.
         val mapped = if (uvScaleX != 1f || uvScaleY != 1f) {
             val sMat = FloatArray(16)
             sMat[0] = uvScaleX; sMat[5] = uvScaleY; sMat[10] = 1f; sMat[15] = 1f
             sMat[12] = 0.5f * (1f - uvScaleX)
             sMat[13] = 0.5f * (1f - uvScaleY)
             val a2 = FloatArray(16)
-            Matrix.multiplyMM(a2, 0, a, 0, sMat, 0)
+            Matrix.multiplyMM(a2, 0, withRoll, 0, sMat, 0)
             a2
-        } else a
+        } else withRoll
 
         val out = FloatArray(16)
         Matrix.multiplyMM(out, 0, st, 0, mapped, 0)

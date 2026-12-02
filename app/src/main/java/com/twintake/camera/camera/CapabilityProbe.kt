@@ -2,8 +2,10 @@ package com.twintake.camera.camera
 
 import android.content.Context
 import android.graphics.ImageFormat
+import android.graphics.Rect
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.params.StreamConfigurationMap
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
@@ -40,6 +42,7 @@ data class LensCapabilities(
     val videoSizes: List<Size>,         // PRIVATE output sizes, largest first
     val maxFpsBySize: Map<Size, Int>,
     val aeFpsRanges: List<Pair<Int, Int>> = emptyList(),   // CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES
+    val photo: com.twintake.camera.domain.PhotoCapabilities = com.twintake.camera.domain.PhotoCapabilities(),
 ) {
     /** Manual focus (LENS_FOCUS_DISTANCE) is only offered when the lens reports a non-zero minimum. */
     val hasManualFocus: Boolean get() = minFocusDistance > 0f
@@ -173,7 +176,166 @@ object CapabilityProbe {
             aeCompStep = step?.toFloat() ?: (1f / 3f),
             aeCompRange = (aeRange?.lower ?: -6)..(aeRange?.upper ?: 6),
             videoSizes = sizes, maxFpsBySize = fpsBySize, aeFpsRanges = aeFpsRanges,
+            photo = probePhoto(map, caps, flash, runCatching { ch.get(CameraCharacteristics.CONTROL_AVAILABLE_SCENE_MODES) }.getOrNull() ?: IntArray(0)),
         )
+    }
+
+    /** Probe still-image output formats + scene modes so PHOTO mode only offers what the lens delivers. */
+    private fun probePhoto(map: StreamConfigurationMap?, caps: IntArray, hasFlash: Boolean, sceneModes: IntArray): com.twintake.camera.domain.PhotoCapabilities {
+        fun sizes(fmt: Int): List<com.twintake.camera.domain.PhotoSize> = runCatching {
+            map?.getOutputSizes(fmt)?.map { com.twintake.camera.domain.PhotoSize(it.width, it.height) }
+                ?.sortedByDescending { it.width.toLong() * it.height } ?: emptyList()
+        }.getOrDefault(emptyList())
+
+        val jpeg = sizes(ImageFormat.JPEG)
+        val hasRaw = caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW)
+        val raw = if (hasRaw) sizes(ImageFormat.RAW_SENSOR) else emptyList()
+        val heic = sizes(ImageFormat.HEIC)
+        val jpegR = if (Build.VERSION.SDK_INT >= 34) sizes(ImageFormat.JPEG_R) else emptyList()
+        return com.twintake.camera.domain.PhotoCapabilities(
+            jpegSizes = jpeg, rawSizes = raw, heicSizes = heic, jpegRSizes = jpegR,
+            hasRaw = hasRaw, hasFlash = hasFlash,
+            supportsNightScene = sceneModes.contains(CameraCharacteristics.CONTROL_SCENE_MODE_NIGHT),
+            supportsHdrScene = sceneModes.contains(CameraCharacteristics.CONTROL_SCENE_MODE_HDR),
+            heicSoftwareEncodable = heifEncoderPresent,
+        )
+    }
+
+    /**
+     * A genuine HEIF still encoder exists: an HEVC video encoder (HeifWriter uses it) or a dedicated
+     * image/vnd.android.heic encoder. This is what makes SOFTWARE HEIF possible even when the camera HAL
+     * advertises no native HEIC output stream (the common case on ColorOS). Cached (probed once).
+     */
+    private val heifEncoderPresent: Boolean by lazy {
+        runCatching {
+            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
+                info.isEncoder && info.supportedTypes.any {
+                    it.equals("image/vnd.android.heic", true) || it.equals("video/hevc", true)
+                }
+            }
+        }.getOrDefault(false)
+    }
+
+    // ---- Developer capability diagnostic (P0-E, Iteration 23) ----
+
+    /**
+     * Probe EVERY camera into a developer-readable [com.twintake.camera.domain.CameraDiagnosticReport].
+     * Never shown in the normal camera UI; saved to a file and exposed via a debug screen. All values
+     * are real probed characteristics — nothing invented.
+     */
+    fun probeDiagnostics(context: Context): com.twintake.camera.domain.CameraDiagnosticReport {
+        val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        val ids = runCatching { manager.cameraIdList }.getOrDefault(emptyArray())
+        val cams = ids.mapNotNull { id ->
+            val ch = runCatching { manager.getCameraCharacteristics(id) }.getOrNull() ?: return@mapNotNull null
+            readDiagnostic(id, ch)
+        }
+        val pairs = runCatching {
+            if (Build.VERSION.SDK_INT >= 30) manager.concurrentCameraIds.map { it.joinToString(",") } else emptyList()
+        }.getOrDefault(emptyList())
+        return com.twintake.camera.domain.CameraDiagnosticReport(
+            deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}",
+            androidSdk = Build.VERSION.SDK_INT,
+            hevcEncoderPresent = heifEncoderPresent,
+            concurrentPairs = pairs,
+            cameras = cams,
+        )
+    }
+
+    /** Save the diagnostic report to app-external files (developer-accessible via adb / a file manager). */
+    fun saveDiagnostic(context: Context, report: com.twintake.camera.domain.CameraDiagnosticReport): java.io.File? {
+        return runCatching {
+            val dir = context.getExternalFilesDir(null) ?: context.filesDir
+            val f = java.io.File(dir, "camera-diagnostic.txt")
+            f.writeText(report.toText())
+            f
+        }.getOrNull()
+    }
+
+    private fun readDiagnostic(id: String, ch: CameraCharacteristics): com.twintake.camera.domain.CameraDiagnostic {
+        fun sz(fmt: Int): List<com.twintake.camera.domain.PhotoSize> = runCatching {
+            ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)?.getOutputSizes(fmt)
+                ?.map { com.twintake.camera.domain.PhotoSize(it.width, it.height) }
+                ?.sortedByDescending { it.width.toLong() * it.height } ?: emptyList()
+        }.getOrDefault(emptyList())
+        fun rect(r: Rect?): com.twintake.camera.domain.PhotoSize? = r?.let { com.twintake.camera.domain.PhotoSize(it.width(), it.height()) }
+
+        val caps = ch.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: IntArray(0)
+        val facing = when (ch.get(CameraCharacteristics.LENS_FACING)) {
+            CameraCharacteristics.LENS_FACING_FRONT -> "Front"
+            CameraCharacteristics.LENS_FACING_BACK -> "Back"
+            else -> "External"
+        }
+        val logical = caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA)
+        val physical = runCatching { ch.physicalCameraIds.toList() }.getOrDefault(emptyList())
+        val hwLevel = when (ch.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL)) {
+            CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY -> "LEGACY"
+            CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LIMITED -> "LIMITED"
+            CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_FULL -> "FULL"
+            CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_3 -> "LEVEL_3"
+            CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_EXTERNAL -> "EXTERNAL"
+            else -> "UNKNOWN"
+        }
+        val hasRaw = caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW)
+        val iso = ch.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+        val exp = ch.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+        val afModes = (ch.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: IntArray(0)).map { afName(it) }
+        val drProfiles: List<String> = if (Build.VERSION.SDK_INT >= 33) {
+            runCatching {
+                // REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES_MAP is @hide in the public SDK, so resolve the
+                // key by its documented AOSP name via reflection (public API only; no privileged access).
+                val field = CameraCharacteristics::class.java.getDeclaredField("REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES_MAP")
+                @Suppress("UNCHECKED_CAST")
+                val key = field.get(null) as CameraCharacteristics.Key<Map<Long, Long>>
+                val m = ch.get(key)
+                m?.keys?.map { drName(it) } ?: emptyList<String>()
+            }.getOrDefault(emptyList())
+        } else emptyList()
+        val zoomRange = if (Build.VERSION.SDK_INT >= 30) ch.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE) else null
+        return com.twintake.camera.domain.CameraDiagnostic(
+            id = id, facing = facing, logicalMultiCamera = logical, physicalIds = physical,
+            hardwareLevel = hwLevel,
+            sensorOrientation = ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90,
+            activeArray = rect(ch.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)),
+            pixelArray = ch.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)?.let { com.twintake.camera.domain.PhotoSize(it.width, it.height) },
+            jpegSizes = sz(ImageFormat.JPEG),
+            rawSupported = hasRaw, rawSizes = if (hasRaw) sz(ImageFormat.RAW_SENSOR) else emptyList(),
+            heicSizes = sz(ImageFormat.HEIC),
+            jpegRSizes = if (Build.VERSION.SDK_INT >= 34) sz(ImageFormat.JPEG_R) else emptyList(),
+            heicSoftwareEncodable = heifEncoderPresent,
+            dynamicRangeProfiles = drProfiles,
+            manualSensor = caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR),
+            manualPostProcessing = caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_POST_PROCESSING),
+            exposureRangeNs = exp?.let { it.lower..it.upper },
+            isoRange = iso?.let { it.lower..it.upper },
+            afModes = afModes,
+            minFocusDistanceDiopters = ch.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f,
+            flash = ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true,
+            zoomRatioMin = zoomRange?.lower, zoomRatioMax = zoomRange?.upper,
+            maxDigitalZoom = ch.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 1f,
+        )
+    }
+
+    private fun afName(mode: Int): String = when (mode) {
+        CaptureRequest.CONTROL_AF_MODE_OFF -> "OFF"
+        CaptureRequest.CONTROL_AF_MODE_AUTO -> "AUTO"
+        CaptureRequest.CONTROL_AF_MODE_MACRO -> "MACRO"
+        CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO -> "CONTINUOUS_VIDEO"
+        CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE -> "CONTINUOUS_PICTURE"
+        CaptureRequest.CONTROL_AF_MODE_EDOF -> "EDOF"
+        else -> "MODE_$mode"
+    }
+
+    private fun drName(profile: Long): String = when (profile) {
+        0x1L -> "SDR"
+        0x2L -> "HLG10"
+        0x4L -> "HDR10"
+        0x8L -> "HDR10+"
+        0x10L -> "DolbyVision_10b_HDR_REF"
+        0x20L -> "DolbyVision_10b_HDR_OOTF"
+        0x40L -> "DolbyVision_8b_HDR_REF"
+        0x80L -> "DolbyVision_8b_HDR_OOTF"
+        else -> "0x${java.lang.Long.toHexString(profile)}"
     }
 
     private fun findConcurrentPair(
