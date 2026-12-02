@@ -99,6 +99,28 @@ Sensor-space JPEG → EXIF normalize → upright pixel rotation → mirror → u
 encode, with EXIF written `NORMAL`. **No double rotate/mirror**, full-resolution composition preserved.
 This path was already correct (Iteration 22–23) and is regression-guarded, not rewritten.
 
+### 2.7 Display-referenced rotation — device follow-up fix (commit `d9154d5`)
+**Reported on device:** after unlocking the UI, rotating the phone left the preview mis-rotated and it still
+looked squeezed. **Root cause:** the preview/encoder/photo rotation was sourced **only from the gravity
+accelerometer** (`quarterTurns`). That is correct while the UI is portrait-locked, but once the screen rotates
+with the device the authoritative "upright on screen" reference is the **display rotation**. Whenever gravity
+lagged the display, sat in the 10° hysteresis band, was noisy, or a callback stalled, the preview rotated
+relative to the screen by the wrong amount — and a wrong upright rotation makes the cover crop present the
+scene sideways / over-cropped, which reads as "squeezed".
+
+**Fix:** a **single rotation source = the display rotation** (`Display.getRotation()`, `Surface.ROTATION_0..3`)
+fed into `quarterTurns` for the preview, both encoders, the photo still, the level indicator and the horizon
+lock. It always matches the screen in **both** landscape directions; portrait is unchanged. Gravity is kept
+only as a fallback and is **never added** to the display value (that would double-rotate). A
+`DisplayManager.DisplayListener` tracks changes, plus a ~2×/sec re-read safety net so a dropped callback cannot
+freeze the rotation. Tap-to-focus uses the same source. The cover geometry itself was re-verified uniform
+(viewport aspect == upright content aspect), so with the rotation correct there is no anisotropy.
+
+**Diagnostics for device verification:** tag `TwinTakeOrient` logs (a) each display-rotation change with the
+gravity value, and (b) the cover geometry on every rotation change — `rot`, `aspectRot`, `fullAspect`, window
+`w×h`, cover viewport `w×h`, `roll`, `baked`. Capture `adb logcat -s TwinTakeOrient` while rotating; the
+viewport aspect must equal `fullAspect` and `rot` must step 90→0→270→180 (rear) across the four uprights.
+
 ---
 
 ## 3. Adaptive UI (Issue B / P4–P6)
@@ -263,6 +285,7 @@ crop are untouched — **no zoom jitter/lag reintroduced**. The 267 Iter-23 test
 | `d93000f` | Phase B — gravity-roll horizon source, screen-space isotropic roll, single device rotation, front aspect |
 | `d149c88` | Phase C — adaptive portrait/landscape layout, UiLayout model, manifest unlock, PIP orientation-aware |
 | `a579d7a` | P2 upright-bucket hysteresis + P6 shared window clamp |
-| *(this)* | Phase E — AUDIT-ORIENTATION-01 + ARCHITECTURE/PHOTO-ARCHITECTURE/TESTING/README updates |
+| `19578a8` | Phase E — AUDIT-ORIENTATION-01 + ARCHITECTURE/PHOTO-ARCHITECTURE/TESTING/README updates |
+| `d9154d5` | Device follow-up — display-referenced preview rotation (§2.7) + `TwinTakeOrient` diagnostics |
 
 PR **#3** remains **open** (not merged, no release, no branch deletion).
