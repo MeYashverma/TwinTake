@@ -39,6 +39,7 @@ fun PhotoSettingsDrawer(
     state: CameraUiState,
     onResolution: (PhotoResolution) -> Unit,
     onFormat: (PhotoFormat) -> Unit,
+    onRaw: (Boolean) -> Unit,
     onSaveToGallery: (Boolean) -> Unit,
     onKeepOriginal: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -69,10 +70,16 @@ fun PhotoSettingsDrawer(
                 )
             }
 
-            // Format.
+            // Format: each option's label + enabled state comes from the real per-format probe (P0).
+            // HEIC shows "HEIF (software)" when there is no native stream but a genuine HEVC encoder.
+            val opts = state.photo.formatOptions
             SettingRow("Format") {
                 PhotoSegmented(
-                    options = listOf(PhotoFormat.JPEG.label to PhotoFormat.JPEG, PhotoFormat.HEIC.label to PhotoFormat.HEIC, "HDR" to PhotoFormat.ULTRA_HDR),
+                    options = listOf(
+                        (opts.firstOrNull { it.format == PhotoFormat.JPEG }?.label ?: "JPEG") to PhotoFormat.JPEG,
+                        (opts.firstOrNull { it.format == PhotoFormat.HEIC }?.label ?: "HEIC") to PhotoFormat.HEIC,
+                        "Ultra HDR" to PhotoFormat.ULTRA_HDR,
+                    ),
                     selected = ps.format,
                     enabledFor = { f ->
                         when (f) {
@@ -84,9 +91,17 @@ fun PhotoSettingsDrawer(
                     onSelect = onFormat,
                 )
             }
-            disabled["heic"]?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Muted) }
-            disabled["ultrahdr"]?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Muted) }
-            disabled["raw"]?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Muted) }
+            // Per-format reasons, independent (a RAW failure never disables HEIC/Ultra HDR).
+            opts.firstOrNull { it.format == PhotoFormat.HEIC }?.reason?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Muted) }
+            opts.firstOrNull { it.format == PhotoFormat.ULTRA_HDR }?.reason?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Muted) }
+
+            // RAW / DNG: a real toggle when the camera supports it; otherwise the honest reason.
+            if (state.photo.rawAvailable) {
+                ToggleRow("RAW (DNG)", ps.rawEnabled, onRaw)
+                Text("Saves a genuine sensor RAW DNG alongside the photo.", style = MaterialTheme.typography.labelSmall, color = Muted)
+            } else {
+                disabled["raw"]?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Muted) }
+            }
 
             ToggleRow("Save to gallery", ps.saveToGallery, onSaveToGallery)
             ToggleRow("Keep original when styled", ps.keepOriginal, onKeepOriginal)

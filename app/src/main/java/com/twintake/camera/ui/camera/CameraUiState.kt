@@ -16,7 +16,12 @@ import com.twintake.camera.record.AudioLevel
 import com.twintake.camera.record.RecorderState
 
 /** Viewfinder layout: PiP (full-screen main + floating mini) or Split (two centered panels). */
-enum class PreviewLayout { PIP, SPLIT }
+enum class PreviewLayout {
+    PIP, SPLIT;
+
+    /** Reversible toggle (P4): PIP↔Split, indefinitely, in both camera modes. */
+    fun toggled(): PreviewLayout = if (this == PIP) SPLIT else PIP
+}
 
 /** A playable reference to a recorded file (MediaStore uri or app-private path). */
 data class MediaRef(val uri: String?, val path: String?)
@@ -44,6 +49,8 @@ data class PhotoUiState(
     val photoNotes: List<String> = emptyList(),
     val resolutionChoices: List<Pair<PhotoResolution, PhotoSize>> = emptyList(),
     val disabledOptions: Map<String, String> = emptyMap(),
+    val formatOptions: List<com.twintake.camera.domain.PhotoFormatOption> = emptyList(),
+    val rawAvailable: Boolean = false,
     val settingsOpen: Boolean = false,
     val lastPhoto: PhotoReviewPayload? = null,
     val reviewPayload: PhotoReviewPayload? = null,
@@ -126,4 +133,12 @@ data class CameraUiState(
 ) {
     val isRecording: Boolean get() = recorderState == RecorderState.RECORDING || recorderState == RecorderState.PAUSED
     val isPaused: Boolean get() = recorderState == RecorderState.PAUSED
+
+    /**
+     * The camera actually in use for the CURRENT mode (P2). PHOTO always uses a single lens at its own
+     * persisted facing; VIDEO uses its own facing/lens mode. This keeps Video Front/Back from leaking
+     * its front primary into Photo, and is the single source of truth for preview/capture routing.
+     */
+    val activeFacingFront: Boolean get() = if (mode == CaptureMode.PHOTO) photo.settings.photoFacingFront else facingFront
+    val activeFrontBack: Boolean get() = mode == CaptureMode.VIDEO && lensMode == LensMode.FRONT_BACK
 }

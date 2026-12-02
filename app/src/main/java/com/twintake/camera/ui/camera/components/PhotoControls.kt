@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.FlashAuto
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.PhotoLibrary
@@ -121,6 +122,7 @@ fun PhotoBottomControls(
     onTimer: () -> Unit,
     onGrid: () -> Unit,
     onSettings: () -> Unit,
+    onToggleLayout: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val ps = state.photo.settings
@@ -143,6 +145,12 @@ fun PhotoBottomControls(
             TimerChip(seconds = ps.timerSeconds, onClick = onTimer)
             AspectChips(aspects = ps.aspects, onSelect = onAspect)
             HudIconButton(icon = Icons.Filled.GridOn, label = "Grid overlay", onClick = onGrid, active = ps.grid)
+            // P4: a reversible PIP/Split toggle so the mini can be re-enabled indefinitely in PHOTO mode
+            // (the mini's expand icon alone only shows in PIP, which made Split a one-way trap).
+            HudIconButton(
+                icon = Icons.Filled.PictureInPictureAlt, label = "Picture-in-picture preview",
+                onClick = onToggleLayout, active = state.layout == com.twintake.camera.ui.camera.PreviewLayout.PIP,
+            )
             HudIconButton(icon = Icons.Outlined.Settings, label = "Photo settings", onClick = onSettings, active = state.photo.settingsOpen)
         }
         // Shutter row.

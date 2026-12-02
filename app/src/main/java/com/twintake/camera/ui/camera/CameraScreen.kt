@@ -103,7 +103,7 @@ import kotlin.math.roundToInt
 @Composable
 fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val frontBack = state.lensMode == LensMode.FRONT_BACK
+    val frontBack = state.activeFrontBack
     val pip = state.layout == PreviewLayout.PIP
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -161,6 +161,7 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
                         state = state,
                         onResolution = viewModel::setPhotoResolution,
                         onFormat = viewModel::setPhotoFormat,
+                        onRaw = { v -> viewModel.setPhotoRaw(v) },
                         onSaveToGallery = { v -> viewModel.setPhotoSaveToGallery(v) },
                         onKeepOriginal = { v -> viewModel.setPhotoKeepOriginal(v) },
                         modifier = Modifier.padding(horizontal = 12.dp),
@@ -217,6 +218,7 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
                         onTimer = viewModel::cyclePhotoTimer,
                         onGrid = viewModel::togglePhotoGrid,
                         onSettings = viewModel::togglePhotoSettings,
+                        onToggleLayout = viewModel::toggleLayout,
                     )
                 } else {
                     BottomControls(
@@ -361,7 +363,7 @@ private fun PreviewStage(
     if (guideGeo != null) {
         GuideMapWindow(
             geo = guideGeo, corner = mapCorner, viewModel = viewModel,
-            expanded = state.guideExpanded, recording = state.isRecording,
+            expanded = state.guideExpanded, recording = state.isRecording, zoom = state.zoom,
         )
     }
 }
@@ -376,6 +378,7 @@ private fun GuideMapWindow(
     viewModel: CameraViewModel,
     expanded: Boolean,
     recording: Boolean,
+    zoom: Float,
 ) {
     val density = LocalDensity.current
     val wDp = with(density) { geo.w.toDp() }
@@ -384,17 +387,7 @@ private fun GuideMapWindow(
     Box(
         Modifier
             .offset { IntOffset(geo.x.roundToInt(), geo.y.roundToInt()) }
-            .size(wDp, hDp)
-            // Drag repositions the window; tap recenters the digital crop on the tapped landmark.
-            .pointerInput(Unit) {
-                detectDragGestures { change, drag -> change.consume(); viewModel.dragGuide(drag.x, drag.y) }
-            }
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onTap = { o -> viewModel.tapGuideMap(o.x / size.width, o.y / size.height) },
-                    onDoubleTap = { viewModel.resetGuide() },
-                )
-            },
+            .size(wDp, hDp),
     ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
@@ -415,13 +408,33 @@ private fun GuideMapWindow(
                 }
             },
         )
+        // Gesture layer over the map: DRAG pans the real crop toward the finger (P1), tap recenters,
+        // double-tap resets. Window repositioning lives on the hand handle below, so the two never fight.
+        Box(
+            Modifier.fillMaxSize()
+                .pointerInput(Unit) {
+                    detectDragGestures { change, _ ->
+                        change.consume()
+                        val p = change.position
+                        viewModel.dragGuidePan(p.x / size.width.toFloat(), p.y / size.height.toFloat())
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = { o -> viewModel.tapGuideMap(o.x / size.width, o.y / size.height) },
+                        onDoubleTap = { viewModel.resetGuide() },
+                    )
+                },
+        )
         // Hairline rounded border (content is already rounded in GL). Red while recording.
         PreviewFrame(recording = recording, corner = corner, fillCorners = false, modifier = Modifier.fillMaxSize())
-        // Hand (drag) affordance, top-left, matching the Samsung zoom-map reference.
+        // Hand handle (top-left): drag here to MOVE the window (not pan the crop).
         Box(
-            Modifier.align(Alignment.TopStart).padding(4.dp).size(22.dp),
+            Modifier.align(Alignment.TopStart).padding(4.dp).size(22.dp)
+                .clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.45f))
+                .pointerInput(Unit) { detectDragGestures { change, drag -> change.consume(); viewModel.dragGuide(drag.x, drag.y) } },
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Filled.PanTool, "Drag guide map", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(13.dp)) }
+        ) { Icon(Icons.Filled.PanTool, "Move guide map", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(13.dp)) }
         // Expand/collapse icon (top-right of the map), clear of the framing rect which sits centrally.
         Box(
             Modifier.align(Alignment.TopEnd).padding(4.dp)
@@ -436,6 +449,13 @@ private fun GuideMapWindow(
                 tint = Color.White, modifier = Modifier.size(13.dp),
             )
         }
+        // Live zoom readout (bottom-center) so the magnification is always legible, even at 100x.
+        val zoomLabel = if (zoom < 10f) String.format("%.1f", zoom) else String.format("%.0f", zoom)
+        Box(
+            Modifier.align(Alignment.BottomCenter).padding(4.dp)
+                .clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.5f))
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+        ) { Text("${zoomLabel}×", color = Color.White, style = MaterialTheme.typography.labelSmall) }
     }
 }
 
