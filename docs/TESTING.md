@@ -338,6 +338,28 @@ Run on a recent flagship (concurrent + 4K60 capable) AND a mid-range phone (fall
 - [ ] Mic/A/V sync, manual controls, AF, dual output, PiP/Split, orientation, lifecycle, finalization —
       all still work (no regression from the GL grade / UI changes).
 
+## Iteration 18 device checklist (all [needs device] — no device in this sandbox)
+
+### 4K fast-path
+- [ ] Record 4K30/4K60 moving-object start test. **Compare the RECORDING orientation/framing to the live
+      preview** (the FBO path affects encoders only; a flip/crop bug would show in the file, not preview).
+      Both 9:16 and 16:9 files must match the preview (upright, correct crop, graded).
+- [ ] `adb logcat -s TwinTakeRec`: `first video frame delayMs` ≈ 1 period, `glDropped ≈ 0`,
+      `videoFrames ≈ expected`, A/V sync. If still dropping, capture logs + ffprobe and report — next step
+      is the shared-context encoder thread.
+- [ ] Confirm pressing Record no longer stalls/freezes the live preview (previews draw before encoders).
+
+### Compact UI
+- [ ] Top bar shows small resolution + fps badges (not a wide pill); tapping opens the format drawer.
+- [ ] Styles tuner is compact (small pad + thin slider + preset strip), sits low, does not cover the
+      viewfinder; grade still WYSIWYG (preview + recording).
+- [ ] Zoom ring MOVES under a fixed centre indicator; haptic tick on major crossings; drag left = zoom in;
+      presets/pinch still work and stay aligned with the map rectangle.
+
+### Regression
+- [ ] Mic/A/V sync, manual controls, AF, dual output, PiP/Split, orientation, lifecycle, finalization,
+      rounded corners (no black), guide map tracking — all still work.
+
 ## Known limits to confirm are graceful (not crashes)
 - MP4 after process crash → orphaned pending items cleaned on next launch (no corrupt gallery file).
 - 4K60 dual-encode on weak SoCs → disabled combo with reason, never a hard failure.

@@ -203,3 +203,16 @@ Camera2 (front, concurrent mode) ──SurfaceTexture(OES)─┤
   `GuideMapWindow` hand icon; `Overlays.ViewfinderCorners` bracket frame on the main view.
 - **4K warm-up (`record/VideoEncoder.kt`)**: `KEY_OPERATING_RATE` + immediate sync-frame request so the
   first IDR emits promptly. **[needs device]** for acceptance.
+
+## Iteration 18 additions (2026-12-02)
+
+- **4K FBO fast path (`gl/FrameTarget.kt`, `gl/Shaders.kt` BlitProgram, `gl/RenderThread.kt`)**: render the
+  graded/zoomed upright back crop once to an offscreen target, then cheap-blit to both encoders (halves
+  expensive 4K sampling). Previews stay direct and draw BEFORE encoders (Record never stalls the view).
+  Robust fallback to direct draws if the FBO is unavailable.
+- **Moving zoom ring (`ui/components/ArcZoomSlider.kt`)**: tick ring scrolls under a fixed centre indicator
+  with haptic ticks on major crossings; drag moves the ring with the finger.
+- **Compact top status (`ui/camera/components/TopBar.kt`)**: small glass resolution + fps badges replace the
+  wide pill; tap opens the format drawer.
+- **Compact Styles tuner (`ui/camera/components/StylesSheet.kt`)**: small pad + thin undertone slider +
+  preset strip, seated low over the viewfinder.

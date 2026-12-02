@@ -387,6 +387,24 @@ Confirmed root causes + fixes (commits 6004626, 09f2dcc, 58398f6, +reliability/d
 - Constraints: PR#2 open (no merge/release). NO device: ALL visual/4K claims [needs device]; green CI(168) NOT
   acceptance. commit e778c3d +docs. CI 46900464007 SUCCESS. +PhotographicStyleTest(8)+ArcZoomMathTest(7).
 
+## Iteration 18 — 4K FBO fast-path + compact UI + moving zoom ring (2026-12-02), PR#2 open, 168 local tests
+1. **4K fast-path**: gl/FrameTarget.kt (FBO, never-throws, isValid gate) + Shaders.BlitProgram (sampler2D).
+   RenderThread renders graded/zoomed upright back crop ONCE to FBO (renderBackToFbo) then blitCover to BOTH
+   encoders (halves expensive 4K OES sampling+sharpen/grade). Previews stay DIRECT (proven) so live view never
+   breaks; FBO unavailable -> fallback direct. Previews drawn BEFORE encoders (Record never stalls preview).
+   ensureFbo creates/resizes FBO at upright dims only on change. STILL [needs device]; if drops persist next
+   step = dedicated encoder thread w/ shared EGL context (full decouple). FBO orientation must be checked in
+   RECORDING vs preview on device.
+2. **Moving zoom ring**: ArcZoomSlider inverted — tick RING scrolls (x = w/2 + (tt - t)*ppT, ppT=w*1.5) under
+   FIXED centre red indicator; drag moves ring with finger (drag left = zoom in, nt = t - drag/ppT); haptic
+   (TextHandleMove) when round(t*24) major crosses centre (LaunchedEffect). ArcZoomMath unchanged.
+3. **Compact top status**: TopBar big RES/FPS HudPill -> StatusBadge glass badges (res accent + fps) + caret,
+   tap opens format drawer. Frees top-bar space (icon-indicator style per reference).
+4. **Compact Styles**: StylesSheet pad 180->120dp, slider 22dp, preset strip small, header = preset name + tiny
+   close; CameraScreen bottom 150->118dp. No longer covers viewfinder.
+- Constraints: PR#2 open. NO device: 4K/FBO/ring/compact all [needs device]; green CI(168) NOT acceptance.
+  commit cfc3f67 +docs. CI 46907214772 SUCCESS. No new domain tests (GL/UI only).
+
 ## Domain Behavior Guardrails
 1. **[2026-12-01] Dual-format crop rule (ContentCam parity)**: portrait = full sensor height,
    width=height×9/16; landscape = full sensor width, height=width×9/16. Neither is a crop of the
