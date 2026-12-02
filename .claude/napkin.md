@@ -275,6 +275,23 @@ Confirmed root causes + fixes (commits 6004626, 09f2dcc, 58398f6, +reliability/d
 - NOT device-verified here: front preview, dial feel, MF, 60fps metadata, 4K lag, tracker look — CI/unit
   only; user device retest required (checklist in docs/TESTING.md).
 
+## Iteration 14 — audio/dynamic-tracker/record-start/slider (2026-12-02), PR#2 open, 120 local tests
+1. **Silent recordings root cause**: video PTS=sensor ts; audio PTS=System.nanoTime. On REALTIME timestamp
+   source (boottime) audioNs-t0 negative -> audioPtsUs null -> no audio written (track silent). Fix: probe
+   SENSOR_INFO_TIMESTAMP_SOURCE (LensCapabilities.timestampRealtime); DualRecorder.nowNs()=elapsedRealtimeNanos
+   (REALTIME) else nanoTime; pass to AudioCapture(clockNs); pause/elapsed use same clock. VM passes
+   caps.back.timestampRealtime. AudioCapture: CAMCORDER/MIC x stereo/mono fallback + RECORDSTATE_RECORDING
+   check; re-position shared ByteBuffer PER muxer so both files get audio.
+2. **Dynamic tracker**: >=15x keep feed WIDE (hardware=min, digital GL zoom; total unchanged). trackerRect =
+   1/zoom size + primary 9:16 aspect + center=0.5+EIS warp clamped -> moves with pan/stab, shrinks with zoom.
+   RenderParams trackerCenterX/Y/Aspect; drawTracker uses rect; crosshair at rect center.
+3. **4K start lag**: startRecording init (MediaStore+2x4K MediaCodec+AudioRecord+AAC+muxers) was on MAIN ->
+   moved to Dispatchers.IO; logcat TwinTakeRec handles/encoders+audio/total ms.
+4. **Slider direction**: DialSlider now conventional moving-thumb slider (static ruler); drag right=value up+
+   thumb right; rememberUpdatedState + haptic onDragStart.
+- Constraints: no new deps/streams; PR#2 kept open (no merge/release). NOT device-verified: audio audibility/
+  sync, tracker feel, 4K timings, slider feel -> docs/TESTING.md checklist. commits 60b307c, 2ebae04, +docs.
+
 ## Domain Behavior Guardrails
 1. **[2026-12-01] Dual-format crop rule (ContentCam parity)**: portrait = full sensor height,
    width=height×9/16; landscape = full sensor width, height=width×9/16. Neither is a crop of the

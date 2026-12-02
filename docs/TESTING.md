@@ -2,13 +2,13 @@
 
 ## Automated (run on every push via `.github/workflows/build.yml`)
 - `:app:assembleDebug` — full Compose + Camera2 + GL + MediaCodec compile, APK artifact.
-- `:app:testDebugUnitTest` — 116 domain tests (crop geometry + center-crop aspect + exact UV cover-fit,
+- `:app:testDebugUnitTest` — 120 domain tests (crop geometry + center-crop aspect + exact UV cover-fit,
   zoom split, format fallbacks, bitrates/storage, white balance, EIS clamp + rate-independent damping,
   manual mapping, filenames, trim, time formatting, orientation + effective aspect rotation).
 
 ## Local sandbox verification (this environment)
 - Domain logic compiled + executed with a JDK (PyPI `jdk4py`) + Kotlin compiler (embedded in the
-  Kotlin Jupyter wheel) against a JUnit-compatible harness: **116/116 pass**.
+  Kotlin Jupyter wheel) against a JUnit-compatible harness: **120/120 pass**.
 - Framework code (`camera/`, `gl/`, `record/`, `data/TakeRepository`) compile-checked against AOSP
   `android.jar` (API 35). Caught + fixed a real API-name bug (`LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION`).
 - Compose UI cannot compile locally (androidx artifacts unreachable); CI is authoritative for it.
@@ -97,6 +97,16 @@ Run on a recent flagship (concurrent + 4K60 capable) AND a mid-range phone (fall
       dark halo + crosshair, rounded corners, no stretch; matches the actual zoomed region.
 - [ ] Reliability (audit 13): rapid start/stop never corrupts a file; recording auto-stops + saves when
       storage is nearly full; pause/resume keeps A/V in sync.
+- [ ] AUDIO (iter 14, CRITICAL): record 15s speaking + clap at start/end; play PORTRAIT and LANDSCAPE — both
+      contain audible speech, claps aligned with video; ffprobe/MediaInfo shows AAC audio stream, correct
+      duration, non-silent samples. Repeat with pause/resume and HD/4K × 24/30/60. (Must LISTEN, not just
+      check a track exists.)
+- [ ] Dynamic tracker (iter 14): at 15/30/50x the yellow rect shrinks; with zoom fixed, pan/tilt moves the rect
+      within the live wide overview (EIS/pan offset); orientation/flip keep it aligned; no distortion.
+- [ ] 4K start (iter 14): press Record at 4K → button responds immediately, preview never freezes; logcat
+      `TwinTakeRec` total start ms reasonable; compare 1080p30/60 vs 4K30/60.
+- [ ] Slider direction (iter 14): drag right on EV/Temp/Tint/ISO/Shutter/Blur/Focus → value increases AND thumb
+      moves right; left decreases; displayed value matches the camera output.
 - [ ] REGRESSION (was jittery): pan the camera slowly → the live preview glides smoothly with no
       frame-to-frame jitter; hand shake is absorbed; intentional pans are followed (not fought).
 - [ ] Zoom to 15x → a crisp YELLOW target rectangle appears centered in the top-right wide-feed mini;
