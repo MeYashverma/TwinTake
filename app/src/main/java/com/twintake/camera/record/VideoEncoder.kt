@@ -54,17 +54,28 @@ class VideoEncoder(
         drainHandler.post { drainLoop() }
     }
 
+    private var firstOutLogged = false
+    private val drainStartNs = System.nanoTime()
+
     private fun drainLoop() {
         while (true) {
             try {
                 val index = codec.dequeueOutputBuffer(bufferInfo, 10_000)
                 when {
                     index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        track = muxer.addTrack(codec.outputFormat)
+                        track = muxer.addTrack(codec.outputFormat, isVideo = true)
                     }
                     index >= 0 -> {
                         val buffer = codec.getOutputBuffer(index)
                         if (buffer != null && bufferInfo.size > 0 && track >= 0) {
+                            if (!firstOutLogged) {
+                                firstOutLogged = true
+                                android.util.Log.i(
+                                    "TwinTakeRec",
+                                    "encoder first out ptsUs=${bufferInfo.presentationTimeUs} key=${bufferInfo.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0} " +
+                                        "sinceDrainMs=${(System.nanoTime() - drainStartNs) / 1_000_000}",
+                                )
+                            }
                             buffer.position(bufferInfo.offset)
                             buffer.limit(bufferInfo.offset + bufferInfo.size)
                             muxer.writeSample(track, buffer, bufferInfo)

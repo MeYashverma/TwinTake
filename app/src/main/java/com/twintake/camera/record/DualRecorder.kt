@@ -58,6 +58,9 @@ class DualRecorder(
     @Volatile private var pauseStartNs = 0L
     @Volatile private var lastEncodedNs = 0L
     @Volatile private var encodedIndex = 0L
+    @Volatile private var lastVideoPts = -1L
+    private var dbgFrames = 0
+    private var dbgPrevPts = 0L
     private val timelapseIntervalNs = if (timelapseSpeed > 1) 1_000_000_000L * timelapseSpeed / fps else 0L
 
     var onLevel: ((AudioLevel) -> Unit)? = null
@@ -122,8 +125,21 @@ class DualRecorder(
             return encodedIndex++ * 1_000_000_000L / fps
         }
         if (state == RecorderState.PAUSED) return null
-        if (t0Ns == 0L) t0Ns = sensorTimestampNs
-        return sensorTimestampNs - t0Ns - pausedNs
+        // Shared time origin = first valid video frame; audio stamps against the same t0 (audioPtsUs).
+        if (t0Ns == 0L) { t0Ns = sensorTimestampNs; lastVideoPts = -1L }
+        var p = sensorTimestampNs - t0Ns - pausedNs
+        if (p < 0) p = 0
+        // Strictly-monotonic PTS: a duplicate/backwards timestamp at startup makes MediaMuxer produce
+        // discontinuous timing that players render as fast-forward/skips. Nudge duplicates by +1us (no
+        // stretching of real motion); never emit a non-increasing PTS.
+        if (lastVideoPts >= 0 && p <= lastVideoPts) p = lastVideoPts + 1_000
+        lastVideoPts = p
+        if (dbgFrames < 90) {
+            dbgFrames++
+            android.util.Log.i("TwinTakeRec", "v#$dbgFrames ts=$sensorTimestampNs ptsUs=${p / 1000} dUs=${(p - dbgPrevPts) / 1000}")
+            dbgPrevPts = p
+        }
+        return p
     }
 
     private fun audioPtsUs(audioNs: Long): Long? {
