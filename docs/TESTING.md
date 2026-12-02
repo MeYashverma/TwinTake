@@ -2,13 +2,13 @@
 
 ## Automated (run on every push via `.github/workflows/build.yml`)
 - `:app:assembleDebug` — full Compose + Camera2 + GL + MediaCodec compile, APK artifact.
-- `:app:testDebugUnitTest` — 86 domain tests (crop geometry + center-crop aspect, zoom split, format
-  fallbacks, bitrates/storage, white balance, EIS clamp + rate-independent damping, manual mapping,
-  filenames, trim, time formatting, orientation).
+- `:app:testDebugUnitTest` — 93 domain tests (crop geometry + center-crop aspect + exact UV cover-fit,
+  zoom split, format fallbacks, bitrates/storage, white balance, EIS clamp + rate-independent damping,
+  manual mapping, filenames, trim, time formatting, orientation + effective aspect rotation).
 
 ## Local sandbox verification (this environment)
 - Domain logic compiled + executed with a JDK (PyPI `jdk4py`) + Kotlin compiler (embedded in the
-  Kotlin Jupyter wheel) against a JUnit-compatible harness: **86/86 pass**.
+  Kotlin Jupyter wheel) against a JUnit-compatible harness: **93/93 pass**.
 - Framework code (`camera/`, `gl/`, `record/`, `data/TakeRepository`) compile-checked against AOSP
   `android.jar` (API 35). Caught + fixed a real API-name bug (`LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION`).
 - Compose UI cannot compile locally (androidx artifacts unreachable); CI is authoritative for it.
@@ -59,6 +59,19 @@ Run on a recent flagship (concurrent + 4K60 capable) AND a mid-range phone (fall
 - [ ] Drag the mini → it moves, clamped so it never covers the zoom pills / Record button.
 - [ ] Expand icon (↗↙) switches Mode 1 ↔ Mode 2 (PiP ↔ Split), NOT just re-centering the box.
 - [ ] Split panels never overlap the zoom pills / Record button (they live between the bars).
+
+### Aspect / reticle / HUD (batch 7 — exact center-crop UV, yellow target, spacing)
+- [ ] REGRESSION (was squashed): the 16:9 PiP mini AND the bottom 16:9 Stacked Split box show a face /
+      doorway with natural 1:1 proportions — identical to the 9:16 main, never stretched horizontally.
+      Works on a pre-rotating HAL too (effective-rotation aspect math).
+- [ ] Zoom to 15x → a crisp YELLOW target rectangle appears centered in the top-right wide-feed mini;
+      zoom to 100x → the rectangle is clearly SMALLER (inverse-zoom), with a center target dot.
+- [ ] Hand shake → preview AND recording stabilized (gyro EIS warp applied in GL with ~12% overscan),
+      no black edges; hardware VIDEO/OIS stabilization active alongside on the CaptureRequest.
+- [ ] "14h 8 min left" sits cleanly ABOVE the 1x–100x pills with 8dp spacing, single line, no overlap
+      with the buttons or the ruler.
+- [ ] The floating 16:9 PiP mini defaults slightly above center (middle-right) and does NOT touch the
+      30x/100x pills.
 
 ### Camera lifecycle (batch 4 — was crashing on resume/disconnect)
 - [ ] REGRESSION: background mid-preview and return → preview resumes with NO "Camera error (3)",

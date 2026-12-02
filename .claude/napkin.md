@@ -161,6 +161,24 @@ on the GL thread) + `updateTexImage()` running with a destroyed preview window s
    runCatching-wrapped) so start() can never throw into openCamera(). alphaForDt is rate-independent, so
    GAME-rate EIS still works. Never register FASTEST without the permission + fallback.
 
+## Iteration 7 — 16:9 squash / reticle / gyro verify / HUD (2026-12-01), CI 46832604590, 93 tests, commit 58ef0e7
+1. **Exact center-crop UV (never stretch)**: `CropGeometry.coverUvScale(inputAspect,outputAspect)` ->
+   in<out: (1, in/out) crop top/bottom; in>out: (out/in, 1) crop left/right; about UV 0.5.
+   `CropGeometry.screenAspect(crop,sW,sH,rot)` = screen aspect after rotation (90/270 swap).
+   `Orientation.aspectRotation(desired,stHasBaked,cal)` = shader rot + (baked?90:0) so swap parity matches
+   the ACTUAL on-screen orientation (fixes pre-rotating-HAL squash). `TexTransform.build(...,uvScaleX,uvScaleY)`
+   prepends screen-space scale-about-0.5 to the quad (before rot/zoom/EIS/ST). drawBack/drawFront/tracker
+   compute per viewport. REPLACED coverToAspect in render path (fn+tests kept). Invariant: in*sx/sy==out.
+2. **Zoom reticle**: drawTracker now crisp YELLOW (1,0.92,0.20,1) rect, size = bw*(1/zoom) (smaller at 100x
+   than 15x, min 6px), 2-4px edges + center dot. solidRect now takes r,g,b,a. Wide feed cover-fit to inset.
+3. **Gyro EIS VERIFIED wired**: ticker(16ms) reads gyro.warp -> RenderParams.eisDx/eisDy/rollDeg + eisInset
+   (EisMath.margin 12% base / 20% horizon-zoom) -> TexTransform crop.inset + translate + roll. Hardware
+   CONTROL_VIDEO_STABILIZATION_MODE / LENS_OPTICAL_STABILIZATION_MODE on CaptureRequest in parallel. No change.
+4. **HUD**: ZoomBar storage label `.padding(vertical=8.dp)` + maxLines=1/softWrap=false (never wraps into
+   pills). miniGeo defY = stage.top + (stageH-h)*0.40 (raised above center, clears 30x/100x pills).
+- **Don't reintroduce**: mapping a feed 1:1 into a mismatched-aspect viewport; coverToAspect with the
+  requested (not effective) rotation; amber tracker; multi-line storage label overlapping pills.
+
 ## Domain Behavior Guardrails
 1. **[2026-12-01] Dual-format crop rule (ContentCam parity)**: portrait = full sensor height,
    width=height×9/16; landscape = full sensor width, height=width×9/16. Neither is a crop of the
