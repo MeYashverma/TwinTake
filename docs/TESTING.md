@@ -367,6 +367,20 @@ Run on a recent flagship (concurrent + 4K60 capable) AND a mid-range phone (fall
 - [ ] Glass pills/drawers/toggles readable over bright AND dark scenes; top/bottom scrims not too heavy.
 - [ ] Regression: recording, styles, zoom ring, map, PiP/Split, lifecycle all still work.
 
+## Iteration 20 device checklist (all [needs device]) — squeezed/soft recordings
+- [ ] Record **single-lens back** 4K + HD: playback is upright, **undistorted** (a square object stays
+      square), and visibly **sharper** than Iter-19. Check both the 9:16 and 16:9 files.
+- [ ] Record **Front/Back**: the front (2nd) file is no longer stretched/squeezed — faces keep natural
+      proportions. (This was the UV-scale-crop bug; now viewport-clip.)
+- [ ] `adb logcat -s TwinTakeRec`: the **"ENC geom"** line shows `stream=3840x2880` (or larger) for 4K,
+      `portrait=2160x3840`, `landscape=3840x2160`, and a sensible `fullAspect`. If `fullAspect` looks wrong
+      for the orientation, report it (that would pinpoint a residual aspect bug).
+- [ ] 4K timing still OK: `first video frame delayMs` ≈ 1 period, `glDropped ≈ 0`, `videoFrames ≈ expected`.
+      **If drops returned after the FBO removal, capture the log** — next step is the encoder thread.
+- [ ] Baseline sharpen looks natural (not haloed/over-sharpened), especially in low light.
+- [ ] Regression: styles WYSIWYG, zoom ring + haptics, guide map, PiP/Split, rounded corners (no black),
+      A/V sync, lifecycle, finalization — all still work.
+
 ## Known limits to confirm are graceful (not crashes)
 - MP4 after process crash → orphaned pending items cleaned on next launch (no corrupt gallery file).
 - 4K60 dual-encode on weak SoCs → disabled combo with reason, never a hard failure.

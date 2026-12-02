@@ -223,3 +223,15 @@ Camera2 (front, concurrent mode) ──SurfaceTexture(OES)─┤
   Settings fit; tighter status badges. Fixes the Settings icon being pushed off-screen after Styles added.
 - **Full-app glass polish**: `liquidGlass` applied to `HudPill`, `Banner`, `FormatDrawer`, `LensModeToggle`,
   aspect pill, `RecordingStatus`; top/bottom gradient scrims in `CameraScreen` for HUD legibility.
+
+## Iteration 20 additions (2026-12-02)
+
+- **Recording quality/correctness (`gl/RenderThread.kt`, `gl/Shaders.kt`)**: removed the Iter-18 offscreen
+  FBO fast-path (`FrameTarget` + `BlitProgram` deleted) — encoders sample the camera texture **once,
+  directly** via the proven `drawCoverClip` (no double resample). `drawFront` switched from `coverUvScale`
+  (UV-scale crop, fails on device) to the same **viewport-clip** cover (fixes Front/Back squeeze).
+- **Baseline sharpening (`domain/ZoomModel.kt`)**: `outputSharpen` = 0.15 floor + ramp to 1 at max zoom,
+  applied WYSIWYG so the GL feed isn't softer than the camera's ISP preview at 1×.
+- **Encode diagnostics**: one-shot `TwinTakeRec` "ENC geom" log (stream dims, rotation, upright aspect,
+  encoder px) for device verification. 4K timing relies on previews-first + encoder low-latency keys; a
+  dedicated shared-context encoder thread is the documented next step if 4K drops recur.

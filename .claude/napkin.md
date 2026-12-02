@@ -416,6 +416,26 @@ Confirmed root causes + fixes (commits 6004626, 09f2dcc, 58398f6, +reliability/d
 - Constraints: PR#2 open. NO device: top-bar fit/scrim/glass [needs device]; green CI(168) NOT acceptance.
   commit f83dc16 +docs. CI 46914205538 SUCCESS. UI-only, no new domain tests. Review/Settings screens unchanged.
 
+## Iteration 20 — squeezed/soft recordings debugged + fixed (2026-12-02), PR#2 open, 169 local tests
+1. **SQUEEZE root cause**: drawFront (Front/Back 2nd file) used coverUvScale (UV-scale crop) = the mechanism
+   recorded as failing on device. Converted drawFront to the SAME proven viewport-clip cover as drawCoverClip
+   (virtual viewport = front upright aspect, GL clips overflow -> true center crop, never stretched). Single-
+   lens front AND back already route through drawCoverClip (proven) -> unchanged. coverUvScale still used ONLY
+   by drawGuideMap overview (preview-only, fine).
+2. **SOFT root causes**: (a) Iter18 FBO = sensor->FBO->encoder DOUBLE resample. REMOVED entirely (deleted
+   FrameTarget.kt + BlitProgram, removed ensureFbo/renderBackToFbo/blitCover/uprightDims + fields + release).
+   Encoders now sample camera texture ONCE directly (drawCoverClip). (b) sharpenStrength=0 below 10x zoom ->
+   GL feed unsharpened at 1x while ISP preview is sharpened. Added ZoomModel.outputSharpen = 0.15 floor +
+   0.85*sharpenStrength (WYSIWYG). ViewModel sharpen=outputSharpen(displayZoom). +1 test (169).
+3. **Diagnostic**: one-shot ENC geom log (encGeomLogged flag) at first encoded frame: stream dims, rotP/rotOff,
+   aspectRot, fullAspect, portrait/landscape encoder px, frontReady. For honest device aspect/res confirmation.
+4. **TRADEOFF (honest)**: reverting FBO prioritizes quality over unverified 4K throughput. Kept previews-first +
+   encoder low-latency keys. If 4K drops return on device -> dedicated shared-context encoder thread NEXT (not
+   FBO). Back landscape 16:9 from upright 4:3 sensor is inherently width-limited (architectural, not squeeze).
+   Concurrent front stays 720p (bandwidth-safe); single-lens front uses full primary stream.
+- Constraints: PR#2 open. NO device: all [needs device]; green CI(169) NOT acceptance. commit c28b994 +docs.
+  CI 46919002448 SUCCESS. Net -202/+61 lines (FBO removal simplification).
+
 ## Domain Behavior Guardrails
 1. **[2026-12-01] Dual-format crop rule (ContentCam parity)**: portrait = full sensor height,
    width=height×9/16; landscape = full sensor width, height=width×9/16. Neither is a crop of the
