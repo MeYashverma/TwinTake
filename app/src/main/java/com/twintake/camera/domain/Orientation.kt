@@ -55,5 +55,34 @@ object Orientation {
     fun aspectRotation(desired: Int, stHasBaked: Boolean, calibration: Int): Int =
         norm(appliedRotation(desired, stHasBaked, calibration) + if (stHasBaked) 90 else 0)
 
+    /**
+     * Raw gravity-orientation bucket (Iteration 24 P2). [orientationDeg] is the
+     * OrientationEventListener angle (0 = natural portrait, 90/180/270 = the three other uprights).
+     * Returns the quarter-turn count used by [CropGeometry.outputRotation].
+     */
+    fun quarterTurnsFor(orientationDeg: Int): Int = when {
+        orientationDeg >= 315 || orientationDeg < 45 -> 0
+        orientationDeg < 135 -> 3
+        orientationDeg < 225 -> 2
+        else -> 1
+    }
+
+    /**
+     * Hysteresis bucket (Iteration 24 P2): a small tilt must never flip the whole image between
+     * uprights. The raw buckets switch at exact 45° boundaries, so sensor noise while the phone sits
+     * near a boundary (e.g. 44°–46°) would snap the preview 90° back and forth. We keep the CURRENT
+     * bucket until the angle is at least [hysteresisDeg] degrees INTO the neighbouring bucket — a
+     * deliberate rotation still switches promptly, but jitter around a boundary cannot. Symmetric in
+     * both directions and across the 0°/360° wrap.
+     */
+    fun quarterTurnsStable(orientationDeg: Int, currentTurns: Int, hysteresisDeg: Int = 10): Int {
+        val raw = quarterTurnsFor(orientationDeg)
+        if (raw == currentTurns) return currentTurns
+        val center = when (currentTurns) { 0 -> 0; 3 -> 90; 2 -> 180; else -> 270 }
+        // Shortest angular distance (0..180) from the current bucket's center, wrapping at 360.
+        val dist = abs(((orientationDeg - center + 540) % 360) - 180)
+        return if (dist < 45 + hysteresisDeg) currentTurns else raw
+    }
+
     private fun norm(deg: Int): Int = ((deg % 360) + 360) % 360
 }

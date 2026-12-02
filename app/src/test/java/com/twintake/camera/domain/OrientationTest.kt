@@ -76,4 +76,54 @@ class OrientationTest {
         assertEquals(180, Orientation.aspectRotation(90, stHasBaked = false, calibration = 90))
         assertEquals(180, Orientation.aspectRotation(90, stHasBaked = true, calibration = 90))
     }
+
+    // ---- Iteration 24 P2: upright bucket + hysteresis (small tilt must not flip the image) ----
+
+    @Test
+    fun rawBucketsMatchTheFourUprights() {
+        assertEquals(0, Orientation.quarterTurnsFor(0))
+        assertEquals(0, Orientation.quarterTurnsFor(44))
+        assertEquals(3, Orientation.quarterTurnsFor(90))
+        assertEquals(2, Orientation.quarterTurnsFor(180))
+        assertEquals(1, Orientation.quarterTurnsFor(270))
+        assertEquals(0, Orientation.quarterTurnsFor(315))
+        assertEquals(0, Orientation.quarterTurnsFor(359))
+    }
+
+    @Test
+    fun noiseNearABoundaryDoesNotFlipTheUpright() {
+        // Sitting at 44 deg (portrait), sensor noise jittering 43..47 must NOT snap to landscape.
+        for (a in 40..49) assertEquals(0, Orientation.quarterTurnsStable(a, currentTurns = 0))
+        // Coming from landscape (turns 3, center 90), the same jitter must not snap back to portrait.
+        for (a in 40..49) assertEquals(3, Orientation.quarterTurnsStable(a, currentTurns = 3))
+    }
+
+    @Test
+    fun deliberateRotationStillSwitchesPromptly() {
+        // 10 deg hysteresis: switch once clearly (>=55 deg from center) into the next bucket.
+        assertEquals(3, Orientation.quarterTurnsStable(55, currentTurns = 0))
+        assertEquals(3, Orientation.quarterTurnsStable(90, currentTurns = 0))
+        assertEquals(2, Orientation.quarterTurnsStable(180, currentTurns = 3))
+        assertEquals(1, Orientation.quarterTurnsStable(270, currentTurns = 2))
+        assertEquals(0, Orientation.quarterTurnsStable(350, currentTurns = 1))
+    }
+
+    @Test
+    fun hysteresisIsSymmetricAcrossTheWrap() {
+        // Around the 0/360 wrap: from turns 1 (center 270), 316 deg is only 46 deg away -> stay;
+        // 325 deg is 55 deg away -> switch to portrait. Mirrors the 44/55 behavior at the 45 boundary.
+        assertEquals(1, Orientation.quarterTurnsStable(316, currentTurns = 1))
+        assertEquals(0, Orientation.quarterTurnsStable(325, currentTurns = 1))
+        // From portrait, 354 deg (6 deg the other way) stays portrait.
+        assertEquals(0, Orientation.quarterTurnsStable(354, currentTurns = 0))
+    }
+
+    @Test
+    fun stableBucketConvergesToRawWhenSettled() {
+        // Once settled well inside a bucket, stable == raw for every upright.
+        assertEquals(Orientation.quarterTurnsFor(10), Orientation.quarterTurnsStable(10, 0))
+        assertEquals(Orientation.quarterTurnsFor(100), Orientation.quarterTurnsStable(100, 3))
+        assertEquals(Orientation.quarterTurnsFor(190), Orientation.quarterTurnsStable(190, 2))
+        assertEquals(Orientation.quarterTurnsFor(280), Orientation.quarterTurnsStable(280, 1))
+    }
 }

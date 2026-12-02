@@ -210,12 +210,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         orientationListener = object : OrientationEventListener(getApplication()) {
             override fun onOrientationChanged(orientation: Int) {
                 if (orientation == ORIENTATION_UNKNOWN) return
-                val turns = when {
-                    orientation >= 315 || orientation < 45 -> 0
-                    orientation < 135 -> 3
-                    orientation < 225 -> 2
-                    else -> 1
-                }
+                // Hysteresis (Iteration 24 P2): keep the current upright until the device is clearly
+                // (>=10 deg) into the next bucket, so noise near a 45 deg boundary never snaps the
+                // preview/photo 90 deg back and forth. A deliberate rotation still switches promptly.
+                val turns = com.twintake.camera.domain.Orientation.quarterTurnsStable(orientation, _state.value.quarterTurns)
                 if (turns != _state.value.quarterTurns) _state.update { it.copy(quarterTurns = turns) }
             }
         }.also { if (it.canDetectOrientation()) it.enable() }

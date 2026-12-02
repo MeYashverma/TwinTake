@@ -707,11 +707,13 @@ private fun guideMapGeo(stage: Rect, aspect: Float, expanded: Boolean, drag: Off
     val margin = stageW * 0.04f
     val defX = stage.left + margin
     val defY = stage.top + margin
-    val minX = stage.left + margin
-    val maxX = (stage.right - w - margin).coerceAtLeast(minX)
-    val minY = stage.top + margin
-    val maxY = (stage.bottom - h - margin).coerceAtLeast(minY)
-    return Geo((defX + drag.x).coerceIn(minX, maxX), (defY + drag.y).coerceIn(minY, maxY), w, h)
+    // Same shared clamp as the PiP mini (P6): rotation repositions the guide window inside the new
+    // stage without resetting the user's drag offset or the real crop it shows.
+    val (cx, cy) = com.twintake.camera.domain.UiLayout.clampWindowOrigin(
+        defX + drag.x - stage.left - margin, defY + drag.y - stage.top - margin,
+        w, h, stageW - 2f * margin, stageH - 2f * margin,
+    )
+    return Geo(stage.left + margin + cx, stage.top + margin + cy, w, h)
 }
 
 /** One preview surface: SurfaceView + guides + rounded frame + optional gestures/overlay. */
@@ -859,11 +861,14 @@ private fun miniGeo(stage: Rect, portrait: Boolean, drag: Offset, scale: Float =
     // Default slightly ABOVE the vertical center (middle-right of the viewfinder) so the mini never
     // touches the 30x/100x zoom pills below it. Still draggable anywhere inside the stage.
     val defY = stage.top + (stageH - h) * 0.40f
-    val minX = stage.left + margin
-    val maxX = (stage.right - w - margin).coerceAtLeast(minX)
-    val minY = stage.top + margin
-    val maxY = (stage.bottom - h - margin).coerceAtLeast(minY)
-    return Geo((defX + drag.x).coerceIn(minX, maxX), (defY + drag.y).coerceIn(minY, maxY), w, h)
+    // Clamp inside the stage via the shared unit-tested model (Iteration 24 P6): when a rotation
+    // reshapes the stage the window is repositioned, never clipped. The drag offset lives in the
+    // ViewModel and is preserved across rotation — only the clamped origin is recomputed.
+    val (cx, cy) = com.twintake.camera.domain.UiLayout.clampWindowOrigin(
+        defX + drag.x - stage.left - margin, defY + drag.y - stage.top - margin,
+        w, h, stageW - 2f * margin, stageH - 2f * margin,
+    )
+    return Geo(stage.left + margin + cx, stage.top + margin + cy, w, h)
 }
 
 /** Single Lens Split: 9:16 stacked over 16:9, centered in the stage. */
