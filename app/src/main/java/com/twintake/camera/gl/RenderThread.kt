@@ -183,11 +183,9 @@ class RenderThread {
                 if (frontReady) {
                     landscape?.let { drawFront(it, prog, p, pts) }
                 } else if (p.landscapeEnabled) {
-                    // 16:9 file = the FULL upright frame (same rotation as the proven-correct 9:16 main)
-                    // center-cropped to 16:9 in screen space by drawBack's UV fit. This is bulletproof
-                    // across HALs (no sensor-space crop/rotation ambiguity) and keeps the wide landscape
-                    // FOV (full sensor height horizontally) with identical proportions to the portrait.
-                    landscape?.let { drawBack(it, prog, TexTransform.FULL, p.rotationPortrait, p, pts, tracker = false) }
+                    // 16:9 file: render the 9:16 main content into a 9:16 virtual viewport, clipped to the
+                    // 16:9 encoder surface -> true top/bottom center crop, squares stay square (WYSIWYG).
+                    landscape?.let { drawLandscapeCrop(it, prog, p, pts) }
                 }
             }
             // Live previews (always, independent of recording AND of whether the landscape FILE is
@@ -198,9 +196,9 @@ class RenderThread {
             if (frontReady) {
                 previewB?.let { drawFront(it, prog, p, ts) }
             } else {
-                // Same bulletproof 16:9 path as the encoder: full upright frame -> screen-space center
-                // crop to the viewport aspect. Never squashed, identical proportions to the 9:16 main.
-                previewB?.let { drawBack(it, prog, TexTransform.FULL, p.rotationPortrait, p, ts, tracker = false) }
+                // Same guaranteed-undistorted 16:9 path as the encoder: 9:16 virtual viewport clipped to
+                // the 16:9 window. Squares stay perfect squares, identical proportions to the 9:16 main.
+                previewB?.let { drawLandscapeCrop(it, prog, p, ts) }
             }
         } catch (e: Exception) {
             onError?.invoke("Render error: ${e.message}")
@@ -228,6 +226,36 @@ class RenderThread {
         val tex = TexTransform.build(backMat, crop, rotation, p.glScale, p.eisDx, p.eisDy, p.rollDeg, p.mirror, p.eisInset, p.rotationOffset, uvX, uvY)
         prog.draw(backTex, tex, 1f / p.sensorW, 1f / p.sensorH, p.sharpen, p.blur, false, 0f)
         if (tracker) drawTracker(prog, win, p)
+        win.swap(pts)
+    }
+
+    /**
+     * 16:9 landscape output (preview mini + Split box + encoder), GUARANTEED undistorted.
+     *
+     * Instead of computing a crop aspect (which mismatched the device and squeezed the image), this
+     * renders the EXACT same content as the proven-correct 9:16 main (portraitCrop + rotationPortrait,
+     * same zoom/EIS) into a 9:16 VIRTUAL viewport that is taller than the 16:9 window, centered vertically.
+     * GL clips the rendering to the window's surface bounds, so only the center horizontal band shows —
+     * a true top/bottom crop. Because the virtual viewport has the SAME 9:16 aspect the main renders into,
+     * every square stays a perfect square (identical proportions to the portrait), on any HAL. No aspect
+     * math, no rotation-parity guess, no UV scaling — just viewport geometry + clipping.
+     */
+    private fun drawLandscapeCrop(win: WindowSurface, prog: FrameProgram, p: RenderParams, pts: Long) {
+        if (!win.makeCurrent()) return
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        GLES20.glViewport(0, 0, win.width, win.height)
+        GLES20.glClearColor(0f, 0f, 0f, 1f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        // 9:16 virtual viewport at the window's width; taller than the 16:9 window so the top/bottom
+        // overflow is clipped by the surface, leaving the center 16:9 band. vy is negative (centered).
+        val vw = win.width
+        val vh = (vw * 16f / 9f).toInt().coerceAtLeast(win.height)
+        val vy = (win.height - vh) / 2
+        GLES20.glViewport(0, vy, vw, vh)
+        // Same transform as the 9:16 main (uvScale defaults to 1): the virtual viewport already matches
+        // the content aspect, so no cover-fit is needed and the image cannot be stretched.
+        val tex = TexTransform.build(backMat, p.portraitCrop, p.rotationPortrait, p.glScale, p.eisDx, p.eisDy, p.rollDeg, p.mirror, p.eisInset, p.rotationOffset)
+        prog.draw(backTex, tex, 1f / p.sensorW, 1f / p.sensorH, p.sharpen, p.blur, false, 0f)
         win.swap(pts)
     }
 
@@ -271,24 +299,30 @@ class RenderThread {
         val (uvX, uvY) = CropGeometry.coverUvScale(inAspect, bw.toFloat() / bh.toFloat())
         val tex = TexTransform.build(backMat, TexTransform.FULL, p.rotationPortrait, 1f, 0f, 0f, 0f, p.mirror, 0f, p.rotationOffset, uvX, uvY)
         prog.draw(backTex, tex, 1f / p.sensorW, 1f / p.sensorH, 0f, 0f, false, 0f)
-        // Crisp yellow target rectangle marking the zoomed region. Its size scales INVERSELY with zoom
-        // (frac = 1/zoom): a clearly smaller box at 100x than at 15x, so the user sees what they aim at.
-        val frac = p.trackerZoomFraction.coerceIn(0.01f, 1f)
-        val boxW = (bw * frac).toInt().coerceAtLeast(6)
-        val boxH = (bh * frac).toInt().coerceAtLeast(6)
+        // VISIBLE target framing box + center crosshair. The true zoomed region (1/zoom) is only a few
+        // pixels at 30x-100x, so a literal 1/zoom box is invisible. Instead draw a clearly visible box
+        // that still shrinks as zoom rises (1/sqrt(zoom) with a generous floor), so the user can always
+        // see where the zoomed frame is pointing within the wide view.
+        val zoom = 1f / p.trackerZoomFraction.coerceAtLeast(0.001f)
+        val frac = (0.6f / kotlin.math.sqrt(zoom)).coerceIn(0.07f, 0.40f)
+        val boxW = (bw * frac).toInt().coerceAtLeast(20)
+        val boxH = (bh * frac).toInt().coerceAtLeast(20)
         val bx = x + (bw - boxW) / 2
         val by = y + (bh - boxH) / 2
-        val t = (bw * 0.012f).toInt().coerceIn(2, 4)
+        val t = (bw * 0.018f).toInt().coerceIn(3, 5)
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
-        // Yellow frame (full alpha for a crisp edge).
-        solidRect(prog, bx, by + boxH - t, boxW, t, 1f, 0.92f, 0.20f, 1f)   // top
-        solidRect(prog, bx, by, boxW, t, 1f, 0.92f, 0.20f, 1f)               // bottom
-        solidRect(prog, bx, by, t, boxH, 1f, 0.92f, 0.20f, 1f)               // left
-        solidRect(prog, bx + boxW - t, by, t, boxH, 1f, 0.92f, 0.20f, 1f)    // right
-        // Small center target dot.
-        val dot = t.coerceAtLeast(2)
-        solidRect(prog, x + (bw - dot) / 2, y + (bh - dot) / 2, dot, dot, 1f, 0.92f, 0.20f, 1f)
+        // Bright yellow frame (full alpha for a crisp, high-contrast edge).
+        solidRect(prog, bx, by + boxH - t, boxW, t, 1f, 0.95f, 0.20f, 1f)   // top
+        solidRect(prog, bx, by, boxW, t, 1f, 0.95f, 0.20f, 1f)               // bottom
+        solidRect(prog, bx, by, t, boxH, 1f, 0.95f, 0.20f, 1f)               // left
+        solidRect(prog, bx + boxW - t, by, t, boxH, 1f, 0.95f, 0.20f, 1f)    // right
+        // Center crosshair so the aim point is unmistakable.
+        val cx = x + bw / 2
+        val cy = y + bh / 2
+        val arm = (boxW * 0.30f).toInt().coerceAtLeast(6)
+        solidRect(prog, cx - arm / 2, cy - t / 2, arm, t, 1f, 0.95f, 0.20f, 1f)   // horizontal
+        solidRect(prog, cx - t / 2, cy - arm / 2, t, arm, 1f, 0.95f, 0.20f, 1f)   // vertical
         GLES20.glDisable(GLES20.GL_BLEND)
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
     }
