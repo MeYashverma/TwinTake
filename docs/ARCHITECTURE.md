@@ -270,6 +270,7 @@ Full root-cause report: [`ITER24-RESEARCH.md`](ITER24-RESEARCH.md); audit + devi
 - **Lifecycle (P7)**: `configChanges` keeps the activity alive; the camera session targets the RenderThread's
   input SurfaceTextures (not the preview SurfaceViews), so rotation never reopens the camera. Recording
   encoder dims lock at start; manual/zoom/PIP/guide/layout survive rotation (ViewModel state).
-- **Tests**: +`SamplerRollTest`, `OrientationModelTest`, `UiLayoutTest`, +5 `OrientationTest`. Domain 289/0
-  (35 classes); CI **296/296**. All hardware behavior **[needs device]** — see the audit's calibration +
+- **Tests**: +`SamplerRollTest`, `OrientationModelTest`, `UiLayoutTest`, +6 `OrientationTest` (incl. the
+  baked-ST landscape invariant). Domain 291/0 (35 classes); CI **298/298**. All hardware behavior
+  **[needs device]** — see the audit's calibration +
   17-item device list. No device screenshots captured; schematic diagrams in `docs/assets/orientation/`.

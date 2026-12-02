@@ -2,7 +2,7 @@
 
 ## Automated (run on every push via `.github/workflows/build.yml`)
 - `:app:assembleDebug` — full Compose + Camera2 + GL + MediaCodec compile, APK artifact.
-- `:app:testDebugUnitTest` — **296 unit tests** (289 domain + 7 UI-state). Domain: crop geometry +
+- `:app:testDebugUnitTest` — **298 unit tests** (291 domain + 7 UI-state). Domain: crop geometry +
   center-crop aspect + exact UV cover-fit, zoom split, format fallbacks, bitrates/storage, white
   balance, EIS clamp + rate-independent damping, manual mapping, filenames, trim, time formatting,
   orientation + effective aspect rotation, guide-map real-crop + tap mapping + crop-pan clamp,
@@ -451,7 +451,7 @@ ExifTool / MediaInfo. The capability report is at **Settings → Developer → C
 
 ## Iteration 24 device checklist — orientation, geometry & adaptive UI (all [needs device])
 
-> No device/emulator in this sandbox. **Green CI (296 tests) is NOT acceptance** for camera/GL behavior.
+> No device/emulator in this sandbox. **Green CI (298 tests) is NOT acceptance** for camera/GL behavior.
 > Full procedures + the isotropy proof are in [`AUDIT-ORIENTATION-01.md`](AUDIT-ORIENTATION-01.md). Verify
 > the **saved photo and encoded video**, not just the preview. Target: OPPO CPH2731, Android 16.
 

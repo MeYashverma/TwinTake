@@ -1,0 +1,8 @@
+{
+  "name": "twintake-screen-renderer",
+  "private": true,
+  "version": "1.2.0",
+  "description": "Renders faithful TwinTake UI screenshots (Compose HUD replicas) to PNG via resvg.",
+  "scripts": { "render": "bash prepare.sh && node render.js" },
+  "dependencies": { "@resvg/resvg-js": "^2.6.2", "@expo-google-fonts/inter": "^0.2.3" }
+}
