@@ -2,18 +2,26 @@
 
 ## Automated (run on every push via `.github/workflows/build.yml`)
 - `:app:assembleDebug` — full Compose + Camera2 + GL + MediaCodec compile, APK artifact.
-- `:app:testDebugUnitTest` — 168 domain tests (crop geometry + center-crop aspect + exact UV cover-fit,
-  zoom split, format fallbacks, bitrates/storage, white balance, EIS clamp + rate-independent damping,
-  manual mapping, filenames, trim, time formatting, orientation + effective aspect rotation,
-  guide-map real-crop + tap mapping + crop-pan clamp, start-sync origin anchor, gravity level, PiP
-  bounds, Front/Back aspects, Photographic Styles grade, arc-zoom ruler geometry).
+- `:app:testDebugUnitTest` — **267 unit tests** (260 domain + 7 UI-state). Domain: crop geometry +
+  center-crop aspect + exact UV cover-fit, zoom split, format fallbacks, bitrates/storage, white
+  balance, EIS clamp + rate-independent damping, manual mapping, filenames, trim, time formatting,
+  orientation + effective aspect rotation, guide-map real-crop + tap mapping + crop-pan clamp,
+  start-sync origin anchor, gravity level, PiP bounds, Front/Back aspects, Photographic Styles grade,
+  arc-zoom ruler geometry. **Iteration 23 adds:** independent RAW/HEIC/Ultra HDR format selection +
+  per-format gating, zoom interpolation + hardware-crop throttle, camera-selection mode separation +
+  reopen logic, capability-diagnostic formatting, dynamic-guide geometry across 2×–100× with
+  hysteresis. **UI-state (CI):** active facing/Front-Back derived per mode, Photo↔Video transitions,
+  reversible PIP toggle, layout-toggle preserves camera selection.
 
 ## Local sandbox verification (this environment)
 - Domain logic compiled + executed with a JDK (PyPI `jdk4py`) + Kotlin compiler (embedded in the
-  Kotlin Jupyter wheel) against a JUnit-compatible harness: **168/168 pass**.
-- Framework code (`camera/`, `gl/`, `record/`, `data/TakeRepository`) compile-checked against AOSP
-  `android.jar` (API 35). Caught + fixed a real API-name bug (`LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION`).
+  Kotlin Jupyter wheel) against a JUnit-compatible harness: **260/260 pass (32 classes)**.
+- Framework code (`camera/`, `gl/`, `record/`, `photo/`, `data/PhotoRepository` + `TakeRepository`)
+  compile-checked against AOSP `android.jar` (API 35): **0 errors / 127 classes**. Iteration 23 added
+  `HeifEncoder` (reflective `HeifWriter`), the RAW/JPEG_R `PhotoCaptureEngine`, gain-map-preserving
+  `PhotoProcessor`, coalesced hardware zoom, and the per-camera capability diagnostic.
 - Compose UI cannot compile locally (androidx artifacts unreachable); CI is authoritative for it.
+  The `CameraUiStateTest` (7 tests) runs on CI and exercises the pure mode-state / PIP-toggle logic.
 
 ## On-device smoke checklist (requires a physical phone; camera/GL can't run in CI)
 Run on a recent flagship (concurrent + 4K60 capable) AND a mid-range phone (fallback paths).
@@ -380,6 +388,58 @@ Run on a recent flagship (concurrent + 4K60 capable) AND a mid-range phone (fall
 - [ ] Baseline sharpen looks natural (not haloed/over-sharpened), especially in low light.
 - [ ] Regression: styles WYSIWYG, zoom ring + haptics, guide map, PiP/Split, rounded corners (no black),
       A/V sync, lifecycle, finalization — all still work.
+
+## Iteration 23 device checklist — OPPO K13 Turbo Pro 5G (CPH2731), Android 16 / ColorOS 16
+All **[needs device]**. A green build is NOT verification. Capture `adb logcat` and inspect files with
+ExifTool / MediaInfo. The capability report is at **Settings → Developer → Camera diagnostics** and
+`Android/data/com.twintake.camera/files/camera-diagnostic.txt`.
+
+### P0 — RAW / HEIC / Ultra HDR (independent)
+- [ ] Open the diagnostic screen: confirm per-camera RAW support + sizes, HEIC sizes, JPEG_R/Ultra HDR,
+      DR profiles, sensor/exposure/ISO/AF/focus/flash. Note exactly what the ColorOS HAL exposes.
+- [ ] **RAW/DNG:** enable RAW on a camera that exposes it → capture → a `.dng` appears in review/gallery.
+      ExifTool shows genuine RAW sensor data + real metadata (not a JPEG renamed). RAW+JPEG from the
+      same shutter. On a camera without RAW, the toggle is disabled with the honest reason.
+- [ ] **HEIC/HEIF:** select HEIC → capture → file is a **valid HEIF container** (MediaInfo `HEIF`/`heic`),
+      correct dimensions/EXIF/orientation, opens in gallery + share. If native HEIC is absent but a HEVC
+      encoder exists, the label reads **"HEIF (software)"** and the file is real software HEIF. If neither
+      exists, it saves **JPEG (.jpg)** honestly — never a renamed JPEG.
+- [ ] **Ultra HDR:** select Ultra HDR on a JPEG_R-capable camera → capture → ExifTool/MediaInfo shows a
+      **valid gain map** (`hdrgm:` XMP / MPF). Apply a Style + dual-aspect crop → the gain map survives.
+      Never a filename-only "Ultra HDR" or silent plain-JPEG downgrade.
+- [ ] **Independence:** a RAW failure must NOT disable HEIC or Ultra HDR (and vice versa). Each option's
+      status + reason is accurate per camera (front vs rear).
+
+### P1 — Dynamic zoom guide
+- [ ] Guide appears at ~2× and animates continuously through 5/10/30/100×; rectangle shrinks with zoom,
+      stays inside the overview, keeps a minimum visible size at extreme zoom.
+- [ ] The rectangle matches the **actual captured framing** (compare a still to the map): sensor crop +
+      hardware/digital zoom + GL + EIS + rotation + front mirror. No fake centered box, no gyro drift.
+- [ ] Drag inside the map pans the real crop; tap recenters; double-tap resets; hand handle moves the
+      window; expand/collapse works. Rounded corners, no black wedges, live zoom readout legible at 100×.
+
+### P2 — Camera state separation
+- [ ] Video Single → Photo: Photo uses its own (rear) camera, not the video facing.
+- [ ] Video Front/Back → Photo: Photo is NOT front and NOT dual; it uses the photo-selected camera.
+- [ ] Photo Front → Video F/B and Photo Rear → Video F/B: video restores its own Front/Back config.
+- [ ] Repeated switching, switching during preview init, and switching after review: no leakage, no crash.
+
+### P3 — Zoom smoothness (measure, don't claim)
+- [ ] Pinch + slider + presets (1/2/5/10/30/100×) are smooth in Photo AND Video — no jumps, resets,
+      thumb jitter, or snapping through intermediates. Capture `RenderThread.frameStats` (frame timing)
+      and camera-request rate: hardware crop updates are coalesced (~30/s max), not one per pointer event.
+- [ ] Smooth at 4K, 1080p60, Photo, guide map, and Front/Back. Lens switches keep hysteresis (no flicker).
+
+### P4 — PIP re-enable
+- [ ] Photo PIP → Split → PIP repeatedly (10+): always returns, no app restart, no camera reopen, no loss
+      of camera/zoom/settings, no black/stale preview. Survives rotation, review return, Photo/Video
+      switch, background/foreground, camera switch.
+
+### P5 — Regression
+- [ ] Video: 4K, 1080p60, audio+sync, Front/Back, manual, AF/MF, zoom, guide, stabilization, horizon,
+      review, export — all still work (capture `TwinTakeRec` / `ENC geom`).
+- [ ] Photo: full-res dual-aspect, P/L, review, manual, flash, timer, Styles, projects, export, camera
+      switching — all still work.
 
 ## Known limits to confirm are graceful (not crashes)
 - MP4 after process crash → orphaned pending items cleaned on next launch (no corrupt gallery file).

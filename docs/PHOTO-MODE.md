@@ -4,10 +4,16 @@ Iteration 22 adds a full **PHOTO** mode alongside the existing video camera. Twi
 VIDEO (its original identity) and a compact **PHOTO / VIDEO** selector near the bottom of the camera
 screen switches between them instantly — no camera reopen, and compatible settings are preserved.
 
-> Status: the Photo Mode **core is implemented and CI-verified** (build + 230 unit tests green).
+> Status: the Photo Mode **core is implemented and CI-verified** (build + 267 unit tests green).
 > Hardware-dependent behavior (actual capture on a phone, flash, sensor sizes) is marked
-> **[needs device]** until confirmed on real hardware. Advanced capture features (RAW, Ultra HDR,
-> Burst, Bracketing, Night) are **gated and not yet available** — they are never faked.
+> **[needs device]** until confirmed on real hardware.
+>
+> **Iteration 23** adds genuine **RAW/DNG**, **HEIC** (native stream or real software HEIF via
+> `HeifWriter`), and **Ultra HDR** (`JPEG_R` + gain-map-preserving crop/grade) — each probed
+> **independently** per camera, with accurate status + reasons, never faked. It also adds the
+> **dynamic zoom guide map**, **smooth interpolated zoom**, **separate Photo/Video camera state**,
+> and a **reversible PIP toggle**. See [`AUDIT-PHOTO-02.md`](AUDIT-PHOTO-02.md) and
+> [`ITER23-RESEARCH.md`](ITER23-RESEARCH.md). Burst / Bracketing / Night remain gated.
 
 ---
 

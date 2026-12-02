@@ -1,7 +1,28 @@
-# TwinTake Photo Mode — Architecture (Phase A proposal)
+# TwinTake Photo Mode — Architecture
 
-_Status: Phase A design proposal. No code changed yet. Refine during Phases B–E. Read
-`PHOTO-RESEARCH.md` first for the evidence behind these decisions._
+_Status: implemented (Iterations 22–23). The core one-frame-two-aspects pipeline shipped in Iter-22;
+Iter-23 added genuine RAW/DNG, HEIC (native or software HEIF), Ultra HDR (gain-map-preserving), the
+dynamic zoom guide, smooth interpolated zoom, separate Photo/Video camera state, and a reversible PIP
+toggle. Read `PHOTO-RESEARCH.md` / `ITER23-RESEARCH.md` for evidence and `AUDIT-PHOTO-02.md` for the
+Iter-23 root causes + device status. Hardware claims remain **[needs device]**._
+
+## Iteration 23 additions (format + zoom + lifecycle)
+
+- **Independent format probe** (`domain/PhotoFormatSelection.kt`): `PhotoCapabilities` carries
+  `rawSizes`/`heicSizes`/`jpegRSizes`/`heicSoftwareEncodable`; `resolve`/`disabledOptions`/`formatOptions`
+  evaluate RAW, HEIC, and Ultra HDR **independently** with accurate labels + reasons.
+- **Capture** (`photo/PhotoCaptureEngine.kt`): JPEG_R stream for Ultra HDR, RAW_SENSOR stream at the
+  advertised `rawSize`; `Image`+`TotalCaptureResult` paired via `CompletableDeferred`; `DngCreator`
+  writes a genuine DNG. `configure(config, characteristics)` builds the streams.
+- **Processing** (`photo/PhotoProcessor.kt` + `photo/HeifEncoder.kt`): gain-map-preserving crop/grade;
+  native HEIC or reflective `HeifWriter` software HEIF; honest JPEG fallback with correct extension/MIME
+  (`ProcessedPhoto.format` → `PhotoOutputGenerator` MIME).
+- **Zoom** (`domain/ZoomInterp.kt`, `camera/CameraEngine.setHardwareZoom`): UI zoom immediate, render
+  zoom exponentially interpolated, hardware crop coalesced (latest-wins, ~30/s).
+- **State** (`domain/CameraSelection.kt`, `CameraUiState.activeFacingFront/activeFrontBack`): Photo and
+  Video keep separate camera selection; mode switches restore each config.
+- **Diagnostic** (`domain/CameraDiagnostic.kt`, `camera/CapabilityProbe.probeDiagnostics/saveDiagnostic`,
+  `ui/settings/CameraDiagnosticsScreen.kt`): per-camera capabilities to a developer screen + file.
 
 ## 1. Design principles
 
