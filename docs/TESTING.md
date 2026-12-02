@@ -2,12 +2,12 @@
 
 ## Automated (run on every push via `.github/workflows/build.yml`)
 - `:app:assembleDebug` — full Compose + Camera2 + GL + MediaCodec compile, APK artifact.
-- `:app:testDebugUnitTest` — 77 domain tests (crop geometry, zoom split, format fallbacks,
+- `:app:testDebugUnitTest` — 81 domain tests (crop geometry, zoom split, format fallbacks,
   bitrates/storage, white balance, EIS clamp, manual mapping, filenames, trim, time formatting).
 
 ## Local sandbox verification (this environment)
 - Domain logic compiled + executed with a JDK (PyPI `jdk4py`) + Kotlin compiler (embedded in the
-  Kotlin Jupyter wheel) against a JUnit-compatible harness: **77/77 pass**.
+  Kotlin Jupyter wheel) against a JUnit-compatible harness: **81/81 pass**.
 - Framework code (`camera/`, `gl/`, `record/`, `data/TakeRepository`) compile-checked against AOSP
   `android.jar` (API 35). Caught + fixed a real API-name bug (`LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION`).
 - Compose UI cannot compile locally (androidx artifacts unreachable); CI is authoritative for it.
@@ -29,28 +29,42 @@ Run on a recent flagship (concurrent + 4K60 capable) AND a mid-range phone (fall
 - [ ] Timelapse 30x → short file, no audio, motion sped up.
 
 ### Orientation / framing
-- [ ] Both preview panels and both saved files are upright when the phone is held portrait.
-      The rotation math is verified correct for standard Camera2 sensors (rear sensorOrientation
-      90 → 90° clockwise). If a particular phone shows sideways output (some HALs pre-rotate the
-      buffer), set **Settings → Preview & video rotation** to the offset that makes it upright
-      (Auto / +90° / +180° / +270°); it applies to the preview AND both recordings.
+- [ ] Preview AND both saved files are upright when held in portrait — no tilting the phone.
+      Rotation uses SENSOR_ORIENTATION + LENS_FACING + Display.getRotation(); front is mirrored.
+      The GL transform also detects/removes any rotation the SurfaceTexture matrix already applies
+      (pre-rotating HALs), so standard AND pre-rotated devices come out upright.
+- [ ] Front/Back: back and front each get independent rotation/mirror; both upright.
 - [ ] Rotate phone to landscape mid-preview → crop roles swap, files stay upright.
 - [ ] Front camera mirror toggle behaves as expected in preview and file.
-- [ ] Tap a panel to focus there (tap maps through that panel's crop + output rotation).
+- [ ] If a phone is still sideways: Settings → Preview & video rotation (Auto/+90/+180/+270)
+      calibrates it; applies to preview AND both recordings.
+- [ ] Tap the viewfinder to focus there (tap maps through the sensor framing + output rotation).
+
+### Viewfinder layout
+- [ ] Single Lens: ONE full-screen viewfinder (whole upright sensor) with translucent 9:16 + 16:9
+      crop boxes; guides toggle in Settings → Viewfinder overlays → Framing guides.
+- [ ] Front/Back: side-by-side Back | Front panels (split view is only here + in review).
 
 ### Zoom
-- [ ] Dial + pinch + presets reach 100x; a wide-angle context inset appears >15x on the portrait
-      preview (GL-drawn, preview only — never recorded).
+- [ ] Dial + pinch + presets smoothly reach 100x via CONTROL_ZOOM_RATIO (SCALER_CROP_REGION on <API30).
+- [ ] Zoom mini viewfinder appears at >=15x: the 1x wide feed with a live amber tracking box for the
+      zoomed region (GL-drawn, preview only — never recorded).
 - [ ] Ultrawide 0.5x available only on devices reporting zoomMin<1.
 - [ ] Zoom-lock toggle reduces shake at 50x+ (larger crop margin).
 
 ### Stabilization
 - [ ] Stabilisation on vs off visibly steadier; horizon line stays level within ±15°.
+- [ ] Active at 4K60 on supported devices: PREVIEW_STABILIZATION (API33+) or ON set as a session
+      parameter, plus gyro EIS crop with headroom (no black edges). Where the HAL can't stabilize
+      4K60 it reports OFF and the gyro EIS keeps footage steady.
 - [ ] Level indicator turns green at ≤1° roll.
 
 ### Manual controls
-- [ ] EV/Temp/Tint/ISO/Shutter dials change the image; Reset all restores auto.
-- [ ] Temp/Tint disabled with a note on cameras without MANUAL_POST_PROCESSING.
+- [ ] Compact tab bar (EV | Temp | Tint | ISO | Shutter | Blur) + ONE active dial + Reset all;
+      most of the live viewfinder stays visible while adjusting.
+- [ ] Each dial visibly changes the image in real time (AE comp / WB gains / ISO / shutter via the
+      Camera2 repeating request; blur via the shader). Reset all restores auto.
+- [ ] Temp/Tint disabled with a note without MANUAL_POST_PROCESSING; ISO/Shutter without MANUAL_SENSOR.
 - [ ] Tap to focus; long-press locks AE/AF (banner shows), long-press releases.
 
 ### Concurrent Front/Back
@@ -63,8 +77,8 @@ Run on a recent flagship (concurrent + 4K60 capable) AND a mid-range phone (fall
 - [ ] RES/FPS pill + format drawer; unsupported options disabled with reasons.
 - [ ] Storage estimate updates with format changes; matches free space ballpark.
 - [ ] Audio meter pulses red on clipping (shout test).
-- [ ] Thermal: warm the device (4K60 long take) → banner; severe → next take downgrades; emergency
-      while recording → safe-stop with finalized files.
+- [ ] Thermal: NO banner on cold launch or at NONE/LIGHT/MODERATE. Banner only at SEVERE; quality
+      downgrades at CRITICAL; EMERGENCY while recording → safe-stop with finalized files.
 
 ### Review / trim / export
 - [ ] Auto-review opens side-by-side; synced scrubber; play/pause both.

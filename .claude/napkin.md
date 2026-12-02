@@ -20,8 +20,15 @@
    (jobId == check_run id from `.../actions/runs/<runId>/jobs`). Helper: `/tmp/harness/ci_errors.sh <runId>`.
 3. **[2026-12-01] Toolchain jars live in /tmp (not persisted).**
    Do instead: if missing after sandbox reset, re-fetch: `pip download jdk4py kotlin-jupyter-kernel
-   --no-deps`, `gh api repos/Reginer/aosp-android-jar/contents/android-35/android.jar -H 'Accept:
-   application/vnd.github.raw'`. Setup takes ~1 min.
+   --no-deps`, unzip both wheels, `gh api repos/Reginer/aosp-android-jar/contents/android-35/android.jar
+   -H 'Accept: application/vnd.github.raw'`. NOTE the kotlin jars path can be `/tmp/kjup/run_kotlin_kernel/jars/`
+   OR `/tmp/kjup/kj/run_kotlin_kernel/jars/` — `find /tmp/kjup -name kotlin-stdlib*.jar` to locate.
+   Rebuild /tmp/harness scripts (JunitStub.kt, Runner.kt, run_domain_tests.sh, compile_framework.sh,
+   ci_errors.sh) — they are NOT persisted either. Setup ~2 min.
+4. **[2026-12-02] Sandbox reset can revert git HEAD to base commit d20122c while working-tree files
+   persist (all show untracked).** Do instead: `git fetch origin <branch>`, then `git reset <remoteHead>`
+   (mixed) to move the branch pointer forward to the remote; the working tree then diffs as ONLY the
+   new session edits. Verify with `git diff --stat` before committing. Never re-clone or delete .git.
 
 ## On-Device Fixes & Viewfinder (2026-12-01 iteration)
 1. **[2026-12-01] SAVE BUG ROOT CAUSE: encoder input surfaces were attached BEFORE
@@ -34,17 +41,40 @@
    offset = device-specific HAL pre-rotation. Do instead: use the user calibration
    `AppSettings.rotationOffset` (Settings → Preview & video rotation: Auto/+90/+180/+270), applied
    in the ticker to BOTH preview and recordings. Don't "fix" TexTransform sign blindly.
-3. **[2026-12-01] Viewfinder = two live previews showing exact output framing (ContentCam-style),
-   NOT full-sensor-with-guides.** `RenderThread.setPreviewSurfaces(a,b)`: A=portrait/back,
-   B=landscape/front. Single Lens stacks 9:16 over 16:9; Front/Back = side-by-side Back|Front.
-   SurfaceView can't be Compose-clipped → `PreviewFrame` paints CameraBlack corner slivers +
-   hairline border (red while recording). Guides are per-panel Compose, never recorded.
+3. **[2026-12-02] Viewfinder: Single Lens = ONE full-screen viewfinder (whole upright sensor, raw,
+   fit-width) with translucent 9:16/16:9 crop guides (`FullSensorGuides`, Compose, never recorded);
+   Front/Back = side-by-side Back|Front panels (`PreviewFrame` corner slivers + red recording border).**
+   User REJECTED the tiny stacked previews — do NOT re-introduce them. `RenderParams.previewFullScreen`
+   switches the GL path (`drawFullScreen` vs `drawBack`). Split view only in Front/Back + review.
+   Preview is raw (no EIS warp/inset) so crop guides align; EIS goes to the recordings only.
 4. **[2026-12-01] Front/Back = TWO separate 9:16 files** (back→portrait encoder, front→landscape
    encoder sized portrait via `DualRecorder(frontBack=true)`), NOT a PiP composite.
    `FormatSelection` forces landscape=HD in FRONT_BACK so both always record. Review labels
    Back/Front via `ReviewPayload.frontBack`. PiP composite + `pipCorner` removed.
 5. **[2026-12-01] landscapeRes OFF persistence bug FIXED**: decode used `?: HD` which conflated
    stored "OFF" (→null) with absent key. Do instead: `when(raw){null->HD; "OFF"->null; else->valueOf}`.
+
+## Iteration 3 — device bug batch (2026-12-02), CI 46813476354 green, 81 tests
+1. **Orientation**: rotation = SENSOR_ORIENTATION + LENS_FACING + Display.getRotation() (ViewModel
+   `displayRotationDeg()` via WindowManager.defaultDisplay). `domain/Orientation.stRotationDegrees`
+   detects a rotation already baked into the SurfaceTexture matrix (dominant off-diagonals) and
+   `TexTransform` subtracts it → upright on standard AND pre-rotating HALs. Front mirror + independent
+   front/back transforms. Calibration `rotationOffset` kept as fallback. Tests in OrientationTest.
+2. **Manual controls = compact tab bar** (`ManualDrawer`, enum ManualTab EV/Temp/Tint/ISO/Shutter/Blur,
+   one active DialSlider + Reset). Wiring already correct: updateManual → engine.setManual → applyManual
+   sets CONTROL_AE_EXPOSURE_COMPENSATION / SENSOR_SENSITIVITY / SENSOR_EXPOSURE_TIME / COLOR_CORRECTION_GAINS
+   + setRepeatingRequest; blur → shader. Don't rewrite the wiring, it works.
+3. **Thermal thresholds**: banner >= SEVERE only; fallback >= CRITICAL; safe-stop >= EMERGENCY.
+   NONE/LIGHT/MODERATE silent (fixes cold-launch nag). `ThermalMonitor` companion; ViewModel.onThermal
+   uses message()/needsFallback()/needsSafeStop() so it propagates automatically.
+4. **Zoom mini viewfinder at >=15x** (ZoomModel.showPipTracker changed > to >=). `RenderThread.drawTracker`
+   draws the 1x wide feed (FULL crop, glScale=1, no EIS) in a top-left inset + amber tracking box via
+   `FrameProgram.drawSolid` (uSolid/uSolidColor shader branch). trackerZoomFraction = 1/zoom.
+5. **Stabilization at 4K60**: prefer CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION (API33+,
+   `hasPreviewStabilization`), else ON, else OIS; set as SessionConfiguration.setSessionParameters.
+   AOSP: hardware EIS only guaranteed <=1080p30, may report OFF at 4K60 → gyro EIS crop carries it.
+   EIS headroom: `RenderParams.eisInset` = EisMath.margin, `TexTransform` insets crop so warp/roll never
+   exposes black edges. Applied to recordings (drawBack), NOT the raw full-screen preview.
 
 ## Domain Behavior Guardrails
 1. **[2026-12-01] Dual-format crop rule (ContentCam parity)**: portrait = full sensor height,
