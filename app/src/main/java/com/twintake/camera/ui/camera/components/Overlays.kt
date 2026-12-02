@@ -2,7 +2,11 @@ package com.twintake.camera.ui.camera.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -22,9 +26,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.twintake.camera.domain.EisMath
+import com.twintake.camera.ui.camera.FocusTap
 import com.twintake.camera.ui.theme.CameraBlack
 import com.twintake.camera.ui.theme.LevelGreen
 import com.twintake.camera.ui.theme.RecordRed
+import com.twintake.camera.ui.theme.WarnAmber
+import kotlinx.coroutines.delay
 
 /**
  * Single Lens full-screen viewfinder guides. The GL preview shows the whole upright sensor fitted
@@ -122,7 +129,10 @@ fun PreviewGuides(
     showCrosshair: Boolean,
     showLevel: Boolean,
     modifier: Modifier = Modifier,
+    levelValid: Boolean = true,
 ) {
+    val textMeasurer = rememberTextMeasurer()
+    val angleStyle = remember { TextStyle(color = Color.White.copy(alpha = 0.9f), fontSize = 11.sp) }
     Canvas(modifier = modifier) {
         if (showGrid) {
             val c = Color.White.copy(alpha = 0.20f)
@@ -141,13 +151,32 @@ fun PreviewGuides(
         }
         if (showLevel) {
             val cx = size.width / 2; val cy = size.height / 2
-            val level = EisMath.isLevel(rollDeg)
-            val c = if (level) LevelGreen else Color.White.copy(alpha = 0.75f)
-            val half = size.minDimension * 0.16f
-            rotate(degrees = -rollDeg, pivot = Offset(cx, cy)) {
-                drawLine(c, Offset(cx - half, cy), Offset(cx + half, cy), 3f)
-                drawCircle(c, radius = 4f, center = Offset(cx, cy))
+            val level = levelValid && EisMath.isLevel(rollDeg)
+            val c = when {
+                !levelValid -> Color.White.copy(alpha = 0.35f)
+                level -> LevelGreen
+                else -> Color.White.copy(alpha = 0.75f)
             }
+            val half = size.minDimension * 0.16f
+            // The bubble line stays horizontal when level; it tilts by the roll otherwise. Near
+            // face-up/down (invalid) draw a faint dashed line + "—" so no false level is claimed.
+            if (levelValid) {
+                rotate(degrees = -rollDeg, pivot = Offset(cx, cy)) {
+                    drawLine(c, Offset(cx - half, cy), Offset(cx + half, cy), 3f)
+                    drawCircle(c, radius = 4f, center = Offset(cx, cy))
+                }
+            } else {
+                drawLine(c, Offset(cx - half, cy), Offset(cx + half, cy), 3f,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f)))
+            }
+            // Numeric angle readout just below the line: clear level state + exact offset (P6).
+            val label = if (!levelValid) "—" else {
+                val r = com.twintake.camera.domain.LevelMath.normalize(rollDeg)
+                if (level) "0.0°" else String.format("%+.1f°", r)
+            }
+            val style = if (level) angleStyle.copy(color = LevelGreen) else angleStyle
+            val measured = textMeasurer.measure(label, style)
+            drawText(measured, topLeft = Offset(cx - measured.size.width / 2f, cy + half * 0.35f + 6f))
         }
     }
 }
@@ -162,20 +191,82 @@ fun PreviewFrame(
     recording: Boolean,
     corner: Dp = 18.dp,
     modifier: Modifier = Modifier,
+    fillCorners: Boolean = true,
 ) {
     Canvas(modifier = modifier) {
         val r = corner.toPx()
-        val path = Path().apply {
-            fillType = PathFillType.EvenOdd
-            addRect(Rect(0f, 0f, size.width, size.height))
-            addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(r, r)))
+        // SurfaceView panels (slot A) punch a hole in the window, so paint the corner slivers with the
+        // stage background. TextureView panels (slot B) are already clipped to the rounded outline, so
+        // painting slivers would put black wedges over the live preview behind — stroke the border only.
+        if (fillCorners && r > 0f) {
+            val path = Path().apply {
+                fillType = PathFillType.EvenOdd
+                addRect(Rect(0f, 0f, size.width, size.height))
+                addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(r, r)))
+            }
+            drawPath(path, CameraBlack)
         }
-        drawPath(path, CameraBlack)
         drawRoundRect(
             color = if (recording) RecordRed else Color.White.copy(alpha = 0.14f),
             size = Size(size.width, size.height),
             cornerRadius = CornerRadius(r, r),
             style = Stroke(width = if (recording) 3f else 1.5f),
         )
+    }
+}
+
+/**
+ * Transient tap-to-focus ring on the main viewfinder. Shows a high-contrast amber square + center dot
+ * at the tapped point for ~700ms, then hides. Compose-only; never recorded. Gives immediate visual
+ * confirmation that a focus/metering tap was registered (the AF trigger itself runs in CameraEngine).
+ */
+@Composable
+fun FocusRing(tap: FocusTap?, modifier: Modifier = Modifier) {
+    if (tap == null) return
+    var visible by remember(tap) { mutableStateOf(true) }
+    LaunchedEffect(tap) { delay(700); visible = false }
+    if (!visible) return
+    Canvas(modifier = modifier) {
+        val cx = tap.x * size.width
+        val cy = tap.y * size.height
+        val r = 30.dp.toPx()
+        drawRect(
+            color = WarnAmber,
+            topLeft = Offset(cx - r, cy - r),
+            size = Size(r * 2, r * 2),
+            style = Stroke(width = 2.5.dp.toPx()),
+        )
+        drawCircle(color = WarnAmber, radius = 3.dp.toPx(), center = Offset(cx, cy))
+    }
+}
+
+// ZoomTrackerFrame removed (Iter16): the zoom guide map is now a dedicated floating GL window
+// (RenderThread.drawGuideMap + GuideMapWindow), rounded in GL with transparent corners. The old
+// in-main inset + black corner-sliver overlay is gone (it painted black wedges over the live feed).
+
+/**
+ * Bracket-corner viewfinder frame (Iteration 17 icon language, pro-camera reference). Four thin
+ * L-shaped corner brackets inset from the edges — reads as a dedicated camera viewfinder without a
+ * dominating grid. Compose-only; never recorded.
+ */
+@Composable
+fun ViewfinderCorners(modifier: Modifier = Modifier, color: Color = Color.White.copy(alpha = 0.55f)) {
+    Canvas(modifier = modifier) {
+        val inset = 14.dp.toPx()
+        val len = 22.dp.toPx()
+        val sw = 2.dp.toPx()
+        val l = inset; val t = inset; val r = size.width - inset; val b = size.height - inset
+        // top-left
+        drawLine(color, Offset(l, t), Offset(l + len, t), strokeWidth = sw)
+        drawLine(color, Offset(l, t), Offset(l, t + len), strokeWidth = sw)
+        // top-right
+        drawLine(color, Offset(r, t), Offset(r - len, t), strokeWidth = sw)
+        drawLine(color, Offset(r, t), Offset(r, t + len), strokeWidth = sw)
+        // bottom-left
+        drawLine(color, Offset(l, b), Offset(l + len, b), strokeWidth = sw)
+        drawLine(color, Offset(l, b), Offset(l, b - len), strokeWidth = sw)
+        // bottom-right
+        drawLine(color, Offset(r, b), Offset(r - len, b), strokeWidth = sw)
+        drawLine(color, Offset(r, b), Offset(r, b - len), strokeWidth = sw)
     }
 }

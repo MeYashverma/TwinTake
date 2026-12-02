@@ -42,10 +42,29 @@ class VideoEncoder(
             // frame is therefore display-ready, so the MP4 rotation hint MUST be 0 — a non-zero value
             // would make players rotate the already-upright video a second time (sideways/upside-down).
             setInteger(MediaFormat.KEY_ROTATION, 0)
+            // LOW-LATENCY STARTUP (P1, Iter16): the first 4K keyframe can take seconds on a mid-range
+            // SoC; while it is produced the input BufferQueue fills and eglSwapBuffers blocks the GL
+            // thread, which then drops live camera frames (the "skipped opening"). Minimize encoder
+            // buffering / B-frame reordering so the first frame flows ASAP and fewer frames are lost.
+            setInteger(MediaFormat.KEY_PRIORITY, 0)                 // realtime priority
+            setInteger(MediaFormat.KEY_LATENCY, 1)                  // buffer at most ~1 frame
+            setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)             // no B-frame reorder delay (API 29+)
+            // Hint the codec to sustain at least the target rate (helps 4K allocate realtime resources).
+            runCatching { setInteger(MediaFormat.KEY_OPERATING_RATE, fps) }
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                runCatching { setInteger(MediaFormat.KEY_LOW_LATENCY, 1) }
+            }
         }
         codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         inputSurface = codec.createInputSurface()
         codec.start()
+        // Emit the first IDR immediately instead of waiting for the GOP scheduler, so the opening
+        // frame is a keyframe as soon as the first surface buffer arrives (4K warm-up, P1).
+        runCatching {
+            codec.setParameters(android.os.Bundle().apply {
+                putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
+            })
+        }
     }
 
     fun startDrain() {
@@ -54,17 +73,28 @@ class VideoEncoder(
         drainHandler.post { drainLoop() }
     }
 
+    private var firstOutLogged = false
+    private val drainStartNs = System.nanoTime()
+
     private fun drainLoop() {
         while (true) {
             try {
                 val index = codec.dequeueOutputBuffer(bufferInfo, 10_000)
                 when {
                     index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        track = muxer.addTrack(codec.outputFormat)
+                        track = muxer.addTrack(codec.outputFormat, isVideo = true)
                     }
                     index >= 0 -> {
                         val buffer = codec.getOutputBuffer(index)
                         if (buffer != null && bufferInfo.size > 0 && track >= 0) {
+                            if (!firstOutLogged) {
+                                firstOutLogged = true
+                                android.util.Log.i(
+                                    "TwinTakeRec",
+                                    "encoder first out ptsUs=${bufferInfo.presentationTimeUs} key=${bufferInfo.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0} " +
+                                        "sinceDrainMs=${(System.nanoTime() - drainStartNs) / 1_000_000}",
+                                )
+                            }
                             buffer.position(bufferInfo.offset)
                             buffer.limit(bufferInfo.offset + bufferInfo.size)
                             muxer.writeSample(track, buffer, bufferInfo)

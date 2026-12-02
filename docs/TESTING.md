@@ -2,13 +2,15 @@
 
 ## Automated (run on every push via `.github/workflows/build.yml`)
 - `:app:assembleDebug` — full Compose + Camera2 + GL + MediaCodec compile, APK artifact.
-- `:app:testDebugUnitTest` — 99 domain tests (crop geometry + center-crop aspect + exact UV cover-fit,
+- `:app:testDebugUnitTest` — 168 domain tests (crop geometry + center-crop aspect + exact UV cover-fit,
   zoom split, format fallbacks, bitrates/storage, white balance, EIS clamp + rate-independent damping,
-  manual mapping, filenames, trim, time formatting, orientation + effective aspect rotation).
+  manual mapping, filenames, trim, time formatting, orientation + effective aspect rotation,
+  guide-map real-crop + tap mapping + crop-pan clamp, start-sync origin anchor, gravity level, PiP
+  bounds, Front/Back aspects, Photographic Styles grade, arc-zoom ruler geometry).
 
 ## Local sandbox verification (this environment)
 - Domain logic compiled + executed with a JDK (PyPI `jdk4py`) + Kotlin compiler (embedded in the
-  Kotlin Jupyter wheel) against a JUnit-compatible harness: **99/99 pass**.
+  Kotlin Jupyter wheel) against a JUnit-compatible harness: **168/168 pass**.
 - Framework code (`camera/`, `gl/`, `record/`, `data/TakeRepository`) compile-checked against AOSP
   `android.jar` (API 35). Caught + fixed a real API-name bug (`LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION`).
 - Compose UI cannot compile locally (androidx artifacts unreachable); CI is authoritative for it.
@@ -83,6 +85,30 @@ Run on a recent flagship (concurrent + 4K60 capable) AND a mid-range phone (fall
 - [ ] REGRESSION (batch 12, was black under stab): move/tilt the phone and enable horizon lock → no black
       borders or corners peek into preview or recording at any point; the frame stays slightly
       zoomed/clamped instead. 9:16 + 16:9 still show true squares (proportions unchanged).
+- [ ] REGRESSION (audit 13, was frozen): flip to front (or toggle Mirror front) → preview keeps running,
+      mirrored correctly; flip back → back preview live. Repeated toggling never freezes the preview.
+- [ ] REGRESSION (audit 13, was unresponsive): drag EV/Temp/Tint/ISO/Shutter/Blur dials → value tracks the
+      finger continuously AND the image visibly changes (exposure/WB/blur); switching tabs keeps values.
+- [ ] Focus (audit 13): Focus tab → AF continuous + tap shows amber ring + long-press locks AE/AF; MF (only
+      on capable lenses) near→∞ dial changes focus live; AF↔MF never freezes/restarts the preview.
+- [ ] 60fps (audit 13): on a 1080p60-capable phone select HD 60 → recorded file metadata reports ~60fps with
+      smooth playback (not duplicated 30); on incapable phones 60 is disabled with a reason.
+- [ ] 4K UI (audit 13): record 4K → dragging dials/zoom/layout stays responsive (no sustained UI lag);
+      recording frame rate unaffected.
+- [ ] Zoom tracker (audit 13): at 15/30/50/100x the yellow rect shrinks proportionally, stays visible with
+      dark halo + crosshair, rounded corners, no stretch; matches the actual zoomed region.
+- [ ] Reliability (audit 13): rapid start/stop never corrupts a file; recording auto-stops + saves when
+      storage is nearly full; pause/resume keeps A/V in sync.
+- [ ] AUDIO (iter 14, CRITICAL): record 15s speaking + clap at start/end; play PORTRAIT and LANDSCAPE — both
+      contain audible speech, claps aligned with video; ffprobe/MediaInfo shows AAC audio stream, correct
+      duration, non-silent samples. Repeat with pause/resume and HD/4K × 24/30/60. (Must LISTEN, not just
+      check a track exists.)
+- [ ] Dynamic tracker (iter 14): at 15/30/50x the yellow rect shrinks; with zoom fixed, pan/tilt moves the rect
+      within the live wide overview (EIS/pan offset); orientation/flip keep it aligned; no distortion.
+- [ ] 4K start (iter 14): press Record at 4K → button responds immediately, preview never freezes; logcat
+      `TwinTakeRec` total start ms reasonable; compare 1080p30/60 vs 4K30/60.
+- [ ] Slider direction (iter 14): drag right on EV/Temp/Tint/ISO/Shutter/Blur/Focus → value increases AND thumb
+      moves right; left decreases; displayed value matches the camera output.
 - [ ] REGRESSION (was jittery): pan the camera slowly → the live preview glides smoothly with no
       frame-to-frame jitter; hand shake is absorbed; intentional pans are followed (not fought).
 - [ ] Zoom to 15x → a crisp YELLOW target rectangle appears centered in the top-right wide-feed mini;
@@ -169,6 +195,191 @@ Run on a recent flagship (concurrent + 4K60 capable) AND a mid-range phone (fall
 ### Settings persistence
 - [ ] All toggles/selectors persist across app restarts; theme applies to Settings only.
 - [ ] Keep-manual-controls restores dials next session; off resets them.
+
+## Iteration 15 device checklist (all [needs device] — no device in this sandbox)
+
+### P1 autofocus / close focus
+- [ ] Tap a close subject (text at 5/10/15–20/30 cm): focus locks on the tapped spot, no constant
+      hunting; compare focus time + success rate vs the stock camera. Repeat at 1 m and distant.
+- [ ] Tap near frame edges and at 5×/15×/30× zoom: the focus ring lands where tapped (mapping uses
+      the live crop, not the file crop). Long-press AE/AF lock still holds; manual focus still works.
+- [ ] Confirm the physical close-focus limit honestly (fixed-focus lens can't focus close; digital
+      zoom does not improve minimum focus distance).
+
+### P2 playback lifecycle
+- [ ] While playing / paused / buffering, press Back to camera: audio + video stop immediately,
+      camera resumes, no lingering player. Repeat navigation 10×; reopen the same take cleanly.
+- [ ] Background the app during review: playback pauses; resume returns paused (no surprise audio).
+
+### P3 4K startup (capture `adb logcat -s TwinTakeRec`)
+- [ ] Record 1080p30 / 1080p60 / 4K30 / 4K60. ffprobe/MediaInfo the first 5 s frame-by-frame and
+      compare with the middle: continuous motion from frame 1, no fast-forward/skip, correct duration.
+- [ ] Logs show `first video ptsUs` (origin shift), `preStartDrops`, `audioLeadDrops`, monotonic
+      `dUs` intervals. Confirm audio stays synced after the origin shift.
+
+### P4 duplicate audio
+- [ ] Open a dual take in review: exactly ONE audible stream (no overlapping/echo audio). Inspect the
+      MP4s independently (one AAC track each). Test portrait+landscape, switching, reopen, headphones
+      + speakers. Recording audio is unchanged (record a take and listen).
+
+### P5 zoom guide map
+- [ ] At 5/10/15/30/50/100×: a wide overview appears upper-right with a yellow box that shrinks with
+      zoom and MOVES with pans/tilts (real framing, not a centered box). Rotate / switch camera /
+      toggle stabilization: the box stays correct. The overview is the real wide scene.
+
+### P6 level
+- [ ] Compare to a trusted level reference in portrait AND landscape; 90°/180° transitions read
+      correctly; no jumps when pointing up/down (shows "—"); smooth intentional rotation; numeric
+      angle matches; green at level.
+
+### P7 clipping
+- [ ] PiP mini over the live main preview: rounded corners reveal the main preview (no black wedges).
+      Split panels: clean rounded corners. No stretching/content loss; circles stay circular. Verify
+      no black frames on PiP/Split toggle (TextureView mini).
+
+### P8 resizable PiP
+- [ ] Pinch the mini to resize (aspect preserved), single-finger drag to move, double-tap to reset.
+      Stays on-screen, never covers zoom bar/Record. Size+position persist across mode + orientation.
+
+### P9 independent Front/Back aspects
+- [ ] Cycle the aspect pill: Back 9:16·Front 16:9 and Back 16:9·Front 9:16, in PiP AND Split, both
+      orientations. Neither camera distorts the other. Recorded files keep their configured format.
+
+### P10 genuine 1080p60
+- [ ] On a 60 fps-capable phone: 1080p60 is offered; the MP4 reports true 60 fps (ffprobe), sustained
+      rate, no duplicated 30 fps frames, audio synced. On a non-capable phone: honest 30 fps fallback
+      with a reason; 4K60/dual-4K60 never advertised unless supported.
+
+### P11 regression
+- [ ] Mic audio + A/V sync, both audio tracks, manual responsiveness + slider direction, manual focus,
+      mirror preview, 4K UI responsiveness, zoom controls, PiP/Split switching, lifecycle, orientation,
+      finalization — all still work. Recording and playback audio remain independent.
+
+## Iteration 16 device checklist (all [needs device] — no device in this sandbox)
+
+> Iteration 16 re-investigates the 4K opening from scratch (does NOT trust the Iter-15 PTS-offset
+> hypothesis), rebuilds the zoom guide map as a dedicated floating GL window, and fixes the black
+> rounded corners at the GL/composition level. **Green CI (153 tests) is NOT acceptance** — every
+> item below must pass on a physical phone before Iteration 16 is declared complete.
+
+### P1 4K recording opening (capture `adb logcat -s TwinTakeRec`)
+- [ ] **Moving-object start test:** point at a moving object (a person walking, a clock's second hand,
+      a swinging pendulum) and press Record IMMEDIATELY. Play the file frame-by-frame: motion must be
+      continuous from frame 1 — no fast-forward, no skipped opening, no freeze then jump.
+- [ ] Record **1080p30 vs 4K30** (and 1080p60 / 4K60 if supported), 10 s each. `ffprobe` the first 5 s,
+      the middle, and the last 5 s. Compare actual vs expected frame count (10 s @30 fps ≈ 300). Report
+      genuine drops; do NOT accept a shortened take that hides a lost opening.
+- [ ] Logs to read and record in the audit:
+      `REC start …` (config + startNs), `first video frame delayMs=…` (record-button → first encodable
+      frame; should be ≈1 frame period, NOT seconds), `v#1..90 … dUs=…` + `first90 intervals … irregular=…`,
+      `encoder first out … sinceDrainMs=…` (warmup), `first video ptsUs=… (origin shift)`,
+      `audio start …` + `first audio ptsUs=…`, `muxer.stop … audioLeadDrops=…`,
+      `REC stop durationMs=… videoFrames=… expected~… glConsumed=… glDropped=…`.
+- [ ] **Acceptance:** `first video frame delayMs` small, `glDropped` ≈ 0 over the take, `videoFrames` ≈
+      `expected`, `audioLeadDrops` ≈ 0 (no silent trimming of a real opening), A/V in sync, correct
+      duration. If drops persist at 4K, record the numbers — the fix is NOT proven and must be revisited.
+- [ ] Confirm the low-latency encoder keys did not regress 1080p quality/sync or audio.
+
+### P2 zoom guide map (rebuilt)
+- [ ] At ≥15× a compact rounded floating **wide overview** appears (default upper-left), large enough
+      to recognize landmarks, with a **prominent yellow rectangle** (dark outline) + small center target.
+      No dominating grid, no black corners.
+- [ ] The yellow rectangle **shrinks/expands with zoom** and **moves with the real crop**: pan/tilt the
+      phone — the scene moves under the rectangle (the rectangle reflects the actual framing, NOT an
+      invented gyro offset). Verify at 30/50/100× the rectangle stays aligned with what the main view shows.
+- [ ] The overview is genuinely WIDE (the whole scene), not the zoomed crop. Rotate portrait↔landscape
+      and switch cameras: overview + rectangle stay correct; the map hides in Front/Back.
+- [ ] **Tap the overview** on a landmark: the digital crop recenters there (animated, WYSIWYG — the
+      recorded crop matches). **Drag** the map to reposition; **double-tap** resets; **expand icon**
+      enlarges. The map never covers the zoom bar/Record and never overlaps the PiP mini by default.
+- [ ] No recording drops / encoder latency / session restarts when the map appears, expands, or is tapped.
+
+### P3 black corners (GL rounding)
+- [ ] **Single Lens + Front/Back × PiP + Split × 9:16/16:9 × portrait/landscape × resized PiP:** every
+      rounded floating window's corners reveal the **main feed**, never black wedges/rectangles.
+      Specifically re-test the two failing screenshots: 38× HD60 PiP, and 4K30 1× 16:9 mini.
+- [ ] No black frames on camera switch, layout toggle, resize, or during recording. Confirm the main
+      SurfaceView stays low-latency (the mini/map are TextureViews; measure any added latency).
+
+### P4 interface / regression
+- [ ] Map not obscured by PiP; consistent clipping; yellow rect visible at extreme zoom; maximum main
+      viewfinder space; sane orientation layouts; no decorative grid/blur/glass added.
+- [ ] Mic audio + A/V sync, manual controls, autofocus, dual-output, mirror preview, zoom, PiP/Split,
+      lifecycle, orientation, finalization — all still work (no regressions from the GL/encoder changes).
+
+## Iteration 17 device checklist (all [needs device] — no device in this sandbox)
+
+> Iteration 17 adds the liquid-glass design language, the curved arc zoom ruler, the Samsung-style zoom
+> map, the iOS-style Photographic Styles tuner, and a pro-camera icon language, plus a 4K encoder
+> warm-up improvement. **Green CI (168 tests) is NOT acceptance** — verify on a physical phone.
+
+### 4K recording (continued)
+- [ ] Repeat the Iter-16 P1 moving-object start test at 4K30/4K60. `adb logcat -s TwinTakeRec`:
+      `first video frame delayMs` should now be ≈1 frame period (the immediate sync-frame request +
+      `KEY_OPERATING_RATE` target the warm-up). `glDropped` ≈ 0, `videoFrames ≈ expected`, A/V in sync.
+- [ ] If 4K STILL drops/fast-forwards, capture the full log set + ffprobe first/middle/last 5 s and
+      report the numbers — the fix is not proven and must be revisited with that data.
+
+### Zoom UI (Samsung map + arc ruler)
+- [ ] At ≥15×: floating wide overview with a WHITE framing rectangle + thin quadrant grid + hand icon;
+      rect shrinks with zoom and moves with the real crop; tap-to-recenter / drag / expand still work.
+- [ ] Curved arc ruler scrubs zoom smoothly (right = in), red indicator rides the arc; glass preset row
+      jumps; glass zoom-value pill shows e.g. "30.0x". No overlap with Record / map.
+
+### Photographic Styles
+- [ ] Open the palette button: glass tuner with 2D dot pad + undertone slider + presets. Dragging the
+      pad / slider and switching presets visibly grades the LIVE preview AND the recording (WYSIWYG).
+      Standard + centered pad + 0 undertone = neutral (no change). Mono = black & white. Grade persists
+      across record start/stop; no frame drops or encoder restarts when adjusting.
+
+### Liquid glass / icons / regression
+- [ ] Glass panels (zoom pill, manual drawer, styles sheet) read as translucent glass over the live
+      preview; bracket viewfinder corners visible; no readability loss on bright scenes.
+- [ ] Mic/A/V sync, manual controls, AF, dual output, PiP/Split, orientation, lifecycle, finalization —
+      all still work (no regression from the GL grade / UI changes).
+
+## Iteration 18 device checklist (all [needs device] — no device in this sandbox)
+
+### 4K fast-path
+- [ ] Record 4K30/4K60 moving-object start test. **Compare the RECORDING orientation/framing to the live
+      preview** (the FBO path affects encoders only; a flip/crop bug would show in the file, not preview).
+      Both 9:16 and 16:9 files must match the preview (upright, correct crop, graded).
+- [ ] `adb logcat -s TwinTakeRec`: `first video frame delayMs` ≈ 1 period, `glDropped ≈ 0`,
+      `videoFrames ≈ expected`, A/V sync. If still dropping, capture logs + ffprobe and report — next step
+      is the shared-context encoder thread.
+- [ ] Confirm pressing Record no longer stalls/freezes the live preview (previews draw before encoders).
+
+### Compact UI
+- [ ] Top bar shows small resolution + fps badges (not a wide pill); tapping opens the format drawer.
+- [ ] Styles tuner is compact (small pad + thin slider + preset strip), sits low, does not cover the
+      viewfinder; grade still WYSIWYG (preview + recording).
+- [ ] Zoom ring MOVES under a fixed centre indicator; haptic tick on major crossings; drag left = zoom in;
+      presets/pinch still work and stay aligned with the map rectangle.
+
+### Regression
+- [ ] Mic/A/V sync, manual controls, AF, dual output, PiP/Split, orientation, lifecycle, finalization,
+      rounded corners (no black), guide map tracking — all still work.
+
+## Iteration 19 device checklist (all [needs device])
+- [ ] **Settings icon fully visible** in the top bar alongside flash/teleprompter/timelapse/flip/styles on
+      your device width (portrait + landscape). No icon clipped; all tappable.
+- [ ] Top-bar badges (res + fps) compact; tapping opens the format drawer.
+- [ ] Glass pills/drawers/toggles readable over bright AND dark scenes; top/bottom scrims not too heavy.
+- [ ] Regression: recording, styles, zoom ring, map, PiP/Split, lifecycle all still work.
+
+## Iteration 20 device checklist (all [needs device]) — squeezed/soft recordings
+- [ ] Record **single-lens back** 4K + HD: playback is upright, **undistorted** (a square object stays
+      square), and visibly **sharper** than Iter-19. Check both the 9:16 and 16:9 files.
+- [ ] Record **Front/Back**: the front (2nd) file is no longer stretched/squeezed — faces keep natural
+      proportions. (This was the UV-scale-crop bug; now viewport-clip.)
+- [ ] `adb logcat -s TwinTakeRec`: the **"ENC geom"** line shows `stream=3840x2880` (or larger) for 4K,
+      `portrait=2160x3840`, `landscape=3840x2160`, and a sensible `fullAspect`. If `fullAspect` looks wrong
+      for the orientation, report it (that would pinpoint a residual aspect bug).
+- [ ] 4K timing still OK: `first video frame delayMs` ≈ 1 period, `glDropped ≈ 0`, `videoFrames ≈ expected`.
+      **If drops returned after the FBO removal, capture the log** — next step is the encoder thread.
+- [ ] Baseline sharpen looks natural (not haloed/over-sharpened), especially in low light.
+- [ ] Regression: styles WYSIWYG, zoom ring + haptics, guide map, PiP/Split, rounded corners (no black),
+      A/V sync, lifecycle, finalization — all still work.
 
 ## Known limits to confirm are graceful (not crashes)
 - MP4 after process crash → orphaned pending items cleaned on next launch (no corrupt gallery file).

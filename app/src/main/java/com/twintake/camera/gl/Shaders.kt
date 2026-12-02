@@ -23,8 +23,14 @@ class FrameProgram {
     private var uBlur = 0
     private var uRounded = 0
     private var uRadius = 0
+    private var uResolution = 0
     private var uSolid = 0
     private var uSolidColor = 0
+    private var uWarmth = 0
+    private var uTint = 0
+    private var uSat = 0
+    private var uContrast = 0
+    private var uBright = 0
 
     private val quad: FloatBuffer = ByteBuffer.allocateDirect(16 * 4)
         .order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
@@ -46,12 +52,33 @@ class FrameProgram {
         uBlur = GLES20.glGetUniformLocation(program, "uBlur")
         uRounded = GLES20.glGetUniformLocation(program, "uRounded")
         uRadius = GLES20.glGetUniformLocation(program, "uRadius")
+        uResolution = GLES20.glGetUniformLocation(program, "uResolution")
         uSolid = GLES20.glGetUniformLocation(program, "uSolid")
         uSolidColor = GLES20.glGetUniformLocation(program, "uSolidColor")
+        uWarmth = GLES20.glGetUniformLocation(program, "uWarmth")
+        uTint = GLES20.glGetUniformLocation(program, "uTint")
+        uSat = GLES20.glGetUniformLocation(program, "uSat")
+        uContrast = GLES20.glGetUniformLocation(program, "uContrast")
+        uBright = GLES20.glGetUniformLocation(program, "uBright")
+    }
+
+    /**
+     * Set the Photographic Styles grade uniforms (persist across draws until changed). Applied only to
+     * texture samples (solid overlays return early), so the guide rect / overlays are never graded.
+     * Called once per frame by the renderer; cheap (5 uniform floats).
+     */
+    fun setGrade(g: com.twintake.camera.domain.StyleGrade) {
+        GLES20.glUseProgram(program)
+        GLES20.glUniform1f(uWarmth, g.warmth)
+        GLES20.glUniform1f(uTint, g.tint)
+        GLES20.glUniform1f(uSat, g.saturation)
+        GLES20.glUniform1f(uContrast, g.contrast)
+        GLES20.glUniform1f(uBright, g.brightness)
     }
 
     fun draw(textureId: Int, texMatrix: FloatArray, texelW: Float, texelH: Float,
-             sharpen: Float, blur: Float, rounded: Boolean, radius: Float) {
+             sharpen: Float, blur: Float, rounded: Boolean, radius: Float,
+             resW: Float = 1f, resH: Float = 1f) {
         GLES20.glUseProgram(program)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
@@ -68,7 +95,8 @@ class FrameProgram {
         GLES20.glUniform1f(uSharpen, sharpen)
         GLES20.glUniform1f(uBlur, blur)
         GLES20.glUniform1f(uRounded, if (rounded) 1f else 0f)
-        GLES20.glUniform1f(uRadius, radius)
+        GLES20.glUniform1f(uRadius, radius)          // corner radius in WINDOW pixels
+        GLES20.glUniform2f(uResolution, resW, resH)  // window size in pixels (for aspect-correct SDF)
         GLES20.glUniform1f(uSolid, 0f)
 
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
@@ -88,6 +116,7 @@ class FrameProgram {
         GLES20.glVertexAttribPointer(aTexCoord, 2, GLES20.GL_FLOAT, false, 16, quad)
         GLES20.glEnableVertexAttribArray(aTexCoord)
         GLES20.glUniform1f(uSolid, 1f)
+        GLES20.glUniform1f(uRounded, 0f)   // solid overlays (guide rect) are never SDF-clipped
         GLES20.glUniform4f(uSolidColor, r, g, b, a)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         GLES20.glUniform1f(uSolid, 0f)
@@ -125,8 +154,14 @@ class FrameProgram {
             uniform float uBlur;
             uniform float uRounded;
             uniform float uRadius;
+            uniform vec2 uResolution;
             uniform float uSolid;
             uniform vec4 uSolidColor;
+            uniform float uWarmth;
+            uniform float uTint;
+            uniform float uSat;
+            uniform float uContrast;
+            uniform float uBright;
 
             vec4 sample(vec2 uv) { return texture2D(uTexture, uv); }
 
@@ -158,8 +193,26 @@ class FrameProgram {
                     float k = uSharpen * 0.6;
                     c = clamp(c * (1.0 + 4.0 * k) - (n + s + e + w) * k, 0.0, 1.0);
                 }
+                // Photographic Styles grade (Iteration 17): warmth/tint -> saturation -> contrast/bright.
+                // Neutral (all 0) is a no-op. Applied to preview AND recording (WYSIWYG).
+                if (abs(uWarmth) + abs(uTint) + abs(uSat) + abs(uContrast) + abs(uBright) > 0.001) {
+                    c.r *= 1.0 + uWarmth * 0.18;
+                    c.b *= 1.0 - uWarmth * 0.18;
+                    c.g *= 1.0 + uTint * 0.12;
+                    c.r *= 1.0 - uTint * 0.06;
+                    c.b *= 1.0 - uTint * 0.06;
+                    float luma = dot(c.rgb, vec3(0.299, 0.587, 0.114));
+                    c.rgb = mix(vec3(luma), c.rgb, clamp(1.0 + uSat, 0.0, 2.0));
+                    c.rgb = (c.rgb - 0.5) * (1.0 + uContrast * 0.5) + 0.5 + uBright * 0.25;
+                    c.rgb = clamp(c.rgb, 0.0, 1.0);
+                }
                 if (uRounded > 0.5) {
-                    vec2 p = abs(vLocal - vec2(0.5)) - (vec2(0.5) - vec2(uRadius));
+                    // Window-space rounded-rect SDF (gl_FragCoord is in window pixels, y-up), so the
+                    // corners are circular regardless of window aspect AND independent of the cover
+                    // virtual-viewport overflow. Discarded fragments keep the TRANSPARENT clear color
+                    // (alpha 0), so the rounded corners genuinely reveal the main preview behind them.
+                    vec2 halfSize = uResolution * 0.5;
+                    vec2 p = abs(gl_FragCoord.xy - halfSize) - (halfSize - vec2(uRadius));
                     float dist = length(max(p, 0.0)) - uRadius;
                     if (dist > 0.0) discard;
                 }

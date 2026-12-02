@@ -63,16 +63,19 @@ class ReviewViewModel(app: Application) : AndroidViewModel(app) {
             startTicker()
         }
         if (p.landscape != null) {
-            landscape = createPlayer(p.landscape) { mp -> landscapeSurface?.let { mp.setSurface(it) } }
+            // Only ONE audible stream: the secondary (landscape/front) player is muted. Both files carry
+            // the same scene audio, so playing both produced overlapping/duplicate sound (P4).
+            landscape = createPlayer(p.landscape, muted = true) { mp -> landscapeSurface?.let { mp.setSurface(it) } }
         }
     }
 
-    private fun createPlayer(ref: MediaRef, onReady: (MediaPlayer) -> Unit): MediaPlayer? {
+    private fun createPlayer(ref: MediaRef, muted: Boolean = false, onReady: (MediaPlayer) -> Unit): MediaPlayer? {
         return try {
             MediaPlayer().apply {
                 if (ref.uri != null) setDataSource(getApplication(), Uri.parse(ref.uri))
                 else if (ref.path != null) setDataSource(ref.path)
                 isLooping = true
+                if (muted) setVolume(0f, 0f)
                 setOnPreparedListener { onReady(it) }
                 setOnErrorListener { _, _, _ -> _state.update { it.copy(message = "Couldn't play this take") }; true }
                 prepareAsync()
@@ -175,6 +178,28 @@ class ReviewViewModel(app: Application) : AndroidViewModel(app) {
     private fun releasePlayers() {
         runCatching { portrait?.release() }; portrait = null
         runCatching { landscape?.release() }; landscape = null
+    }
+
+    /** Pause without tearing down (app backgrounded). */
+    fun pausePlayback() {
+        runCatching { portrait?.pause() }
+        runCatching { landscape?.pause() }
+        _state.update { it.copy(playing = false) }
+    }
+
+    /**
+     * Fully stop + release playback when leaving the review screen (P2). Without this the players kept
+     * playing in the background after returning to the camera (battery/audio-focus/resource leak).
+     * Resets loadedKey so reopening the same take reloads cleanly.
+     */
+    fun stopAndRelease() {
+        ticker?.cancel(); ticker = null
+        runCatching { portrait?.pause() }
+        runCatching { landscape?.pause() }
+        releasePlayers()
+        portraitSurface = null; landscapeSurface = null
+        loadedKey = null
+        _state.update { it.copy(playing = false, ready = false, positionUs = 0) }
     }
 
     override fun onCleared() {

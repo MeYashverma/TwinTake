@@ -26,6 +26,7 @@ import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -47,6 +48,19 @@ import com.twintake.camera.ui.theme.TwinTakeTheme
 @Composable
 fun ReviewScreen(viewModel: ReviewViewModel, payload: ReviewPayload, onDone: () -> Unit) {
     LaunchedEffect(payload) { viewModel.load(payload) }
+    // Stop + release playback when the review screen leaves composition (return to camera) so no player
+    // keeps running in the background; pause (not release) when the app is backgrounded.
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) viewModel.pausePlayback()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.stopAndRelease()
+        }
+    }
     val state by viewModel.state.collectAsStateWithLifecycle()
     TwinTakeTheme(forceDark = true) {
         Column(

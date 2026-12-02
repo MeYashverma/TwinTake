@@ -22,6 +22,7 @@ class AudioCapture(
     private val muxers: List<Muxer>,
     private val ptsUs: (Long) -> Long?,
     private val onLevel: (AudioLevel) -> Unit,
+    private val clockNs: () -> Long = { System.nanoTime() },
 ) {
     private val sampleRate = 48_000
     private var channelCount = 2
@@ -31,26 +32,32 @@ class AudioCapture(
     private val tracks = mutableListOf<Int>()
     @Volatile private var running = false
     private var thread: Thread? = null
+    private var audioStartNs = 0L
+    private var firstAudioLogged = false
     var onError: ((String) -> Unit)? = null
 
     /** Returns true if capture started; false means record video-only (muxer must not wait for audio). */
     @SuppressLint("MissingPermission")
     fun start(): Boolean {
-        val channelMask = AudioFormat.CHANNEL_IN_STEREO
-        var minBuf = AudioRecord.getMinBufferSize(sampleRate, channelMask, AudioFormat.ENCODING_PCM_16BIT)
-        if (minBuf <= 0) {
-            channelCount = 1
-            minBuf = AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        // Try CAMCORDER then MIC, stereo then mono, so a device that rejects one combination still
+        // records sound instead of silently falling back to video-only.
+        var bufferSize = 0
+        for ((source, mask, chans) in listOf(
+            Triple(MediaRecorder.AudioSource.CAMCORDER, AudioFormat.CHANNEL_IN_STEREO, 2),
+            Triple(MediaRecorder.AudioSource.CAMCORDER, AudioFormat.CHANNEL_IN_MONO, 1),
+            Triple(MediaRecorder.AudioSource.MIC, AudioFormat.CHANNEL_IN_STEREO, 2),
+            Triple(MediaRecorder.AudioSource.MIC, AudioFormat.CHANNEL_IN_MONO, 1),
+        )) {
+            val minBuf = runCatching { AudioRecord.getMinBufferSize(sampleRate, mask, AudioFormat.ENCODING_PCM_16BIT) }.getOrDefault(-1)
+            if (minBuf <= 0) continue
+            val rec = runCatching { AudioRecord(source, sampleRate, mask, AudioFormat.ENCODING_PCM_16BIT, minBuf * 2) }.getOrNull()
+            if (rec?.state == AudioRecord.STATE_INITIALIZED) {
+                record = rec; channelCount = chans; bufferSize = minBuf * 2; break
+            }
+            runCatching { rec?.release() }
         }
-        if (minBuf <= 0) { onError?.invoke("No usable audio input — recording without sound"); return false }
-        val mask = if (channelCount == 2) channelMask else AudioFormat.CHANNEL_IN_MONO
-        val bufferSize = minBuf * 2
-        record = try {
-            AudioRecord(MediaRecorder.AudioSource.CAMCORDER, sampleRate, mask, AudioFormat.ENCODING_PCM_16BIT, bufferSize)
-        } catch (e: Exception) { null }
-        if (record?.state != AudioRecord.STATE_INITIALIZED) {
+        if (record == null || bufferSize <= 0) {
             onError?.invoke("Microphone unavailable — recording without sound")
-            record?.release(); record = null
             return false
         }
 
@@ -65,7 +72,15 @@ class AudioCapture(
             codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             codec.start()
             record?.startRecording()
+            // Verify the mic actually entered RECORDSTATE_RECORDING; never claim audio otherwise.
+            if (record?.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                onError?.invoke("Microphone did not start — recording without sound")
+                runCatching { codec.release() }; runCatching { record?.release() }; record = null
+                return false
+            }
             running = true
+            audioStartNs = clockNs()
+            android.util.Log.i("TwinTakeRec", "audio start rate=$sampleRate chans=$channelCount startNs=$audioStartNs")
             thread = Thread({ loop(bufferSize) }, "TwinTake-Audio").apply { start() }
             true
         } catch (e: Exception) {
@@ -84,8 +99,14 @@ class AudioCapture(
             val read = rec.read(samples, 0, samples.size)
             if (read <= 0) continue
             meter(samples, read)
-            val pts = ptsUs(System.nanoTime())
-            if (pts != null) encode(samples, read, pts)
+            val pts = ptsUs(clockNs())
+            if (pts != null) {
+                if (!firstAudioLogged) {
+                    firstAudioLogged = true
+                    android.util.Log.i("TwinTakeRec", "first audio ptsUs=$pts (vs video origin; lead-in trimmed by muxer if negative)")
+                }
+                encode(samples, read, pts)
+            }
             drain(false)
         }
         // Flush: queue EOS then drain to completion.
@@ -133,12 +154,13 @@ class AudioCapture(
                 index >= 0 -> {
                     val buffer = codec.getOutputBuffer(index)
                     if (buffer != null && bufferInfo.size > 0) {
-                        buffer.position(bufferInfo.offset)
-                        buffer.limit(bufferInfo.offset + bufferInfo.size)
                         for (i in muxers.indices) {
                             val t = tracks.getOrElse(i) { -1 }
                             if (t >= 0) {
-                                // Each muxer needs its own BufferInfo copy (muxers may mutate it).
+                                // Re-position the SHARED buffer for EVERY muxer (writeSampleData may consume
+                                // it) and give each its own BufferInfo copy, so BOTH files get the full sample.
+                                buffer.position(bufferInfo.offset)
+                                buffer.limit(bufferInfo.offset + bufferInfo.size)
                                 val copy = MediaCodec.BufferInfo().apply {
                                     set(bufferInfo.offset, bufferInfo.size, bufferInfo.presentationTimeUs, bufferInfo.flags)
                                 }

@@ -1,8 +1,10 @@
 package com.twintake.camera.ui.camera
 
+import android.graphics.SurfaceTexture
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.TextureView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,8 +25,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -39,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
@@ -57,13 +63,16 @@ import com.twintake.camera.ui.camera.components.BottomControls
 import com.twintake.camera.ui.camera.components.CountdownOverlay
 import com.twintake.camera.ui.camera.components.FormatDrawer
 import com.twintake.camera.ui.camera.components.ManualDrawer
+import com.twintake.camera.ui.camera.components.FocusRing
 import com.twintake.camera.ui.camera.components.PreviewFrame
 import com.twintake.camera.ui.camera.components.PreviewGuides
 import com.twintake.camera.ui.camera.components.ProjectSheet
 import com.twintake.camera.ui.camera.components.RecordingStatus
+import com.twintake.camera.ui.camera.components.StylesSheet
 import com.twintake.camera.ui.camera.components.TeleprompterOverlay
 import com.twintake.camera.ui.camera.components.TeleprompterSheet
 import com.twintake.camera.ui.camera.components.TopBar
+import com.twintake.camera.ui.camera.components.ViewfinderCorners
 import com.twintake.camera.ui.camera.components.ZoomBar
 import com.twintake.camera.ui.components.Banner
 import com.twintake.camera.ui.components.HudPill
@@ -120,7 +129,18 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
             // Persistent preview surfaces, positioned by layout. Always composed -> no black frames.
             PreviewStage(state, viewModel, stage, screenW, screenH, frontBack, pip)
 
-            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            // Readability scrims (Iteration 19): soft top/bottom gradients so HUD controls stay legible
+            // over bright scenes without a heavy opaque bar. Non-interactive; sit above preview, below bars.
+            Box(
+                Modifier.align(Alignment.TopCenter).fillMaxWidth().height(110.dp)
+                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.45f), Color.Transparent))),
+            )
+            Box(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(230.dp)
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f)))),
+            )
+
+            Column(Modifier.fillMaxSize().displayCutoutPadding().statusBarsPadding().navigationBarsPadding()) {
                 TopBar(
                     state = state,
                     onFormatDrawer = viewModel::toggleFormatDrawer,
@@ -129,6 +149,7 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
                     onTimelapse = viewModel::toggleTimelapse,
                     onFlip = viewModel::flipCamera,
                     onSettings = onSettings,
+                    onStyles = viewModel::toggleStyles,
                 )
                 FormatDrawer(
                     state = state,
@@ -170,6 +191,7 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
                     onLastReview = viewModel::openLastReview,
                     onLensMode = viewModel::setLensMode,
                     onToggleLayout = viewModel::toggleLayout,
+                    onCycleAspect = viewModel::cycleFrontBackAspect,
                 )
             }
 
@@ -181,6 +203,18 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
             }
             state.countdown?.let { CountdownOverlay(it) }
             if (!state.hasPermission) PermissionRationale(Modifier.align(Alignment.Center))
+
+            // Photographic Styles tuner (Iteration 17): liquid-glass sheet over the lower viewfinder.
+            if (state.stylesOpen) {
+                StylesSheet(
+                    presetId = state.stylePresetId, padX = state.stylePadX, padY = state.stylePadY,
+                    undertone = state.styleUndertone,
+                    onPreset = viewModel::setStylePreset, onPad = viewModel::setStylePad,
+                    onUndertone = viewModel::setStyleUndertone, onClose = viewModel::toggleStyles,
+                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 118.dp),
+                )
+            }
         }
 
         if (state.projectSheetOpen) ProjectSheet(state, viewModel::selectProject, viewModel::createProject, viewModel::toggleProjectSheet)
@@ -208,16 +242,31 @@ private fun PreviewStage(
     if (stage == Rect.Zero || screenW <= 0f || screenH <= 0f) return
     val density = LocalDensity.current
     val gap = with(density) { 10.dp.toPx() }
-    var miniDrag by remember { mutableStateOf(Offset.Zero) }
-    LaunchedEffect(pip, frontBack) { miniDrag = Offset.Zero }
+    // PiP mini size/position live in the ViewModel so they persist across mode + orientation changes.
+    val miniDrag = Offset(state.pipOffsetX, state.pipOffsetY)
 
     val geoA: Geo
     val geoB: Geo
     if (pip) {
-        geoA = containGeo(screenW, screenH, 9f / 16f)                 // full-screen 9:16 main
-        geoB = miniGeo(stage, portrait = frontBack, drag = miniDrag)  // 16:9 Single / 9:16 Front mini
+        // Main = back with its assigned aspect; mini = front (Front/Back) or the 16:9 crop (Single).
+        val mainAspect = if (frontBack) state.frontBackAspect.backAspect() else 9f / 16f
+        val miniPortrait = if (frontBack) state.frontBackAspect.frontAspect() < 1f else false
+        geoA = containGeo(screenW, screenH, mainAspect)
+        geoB = miniGeo(stage, portrait = miniPortrait, drag = miniDrag, scale = state.pipScale)
     } else if (frontBack) {
-        val (a, b) = sideBySideGeo(stage, gap); geoA = a; geoB = b
+        // Independent aspects (P9): BOTH_PORTRAIT side-by-side; mixed uses the 9:16-over-16:9 stack,
+        // swapping which slot is the wide panel so each camera gets its assigned aspect.
+        when (state.frontBackAspect) {
+            com.twintake.camera.domain.FrontBackAspect.BOTH_PORTRAIT -> {
+                val (a, b) = sideBySideGeo(stage, gap); geoA = a; geoB = b
+            }
+            com.twintake.camera.domain.FrontBackAspect.FRONT_WIDE -> {
+                val (a, b) = stackedGeo(stage, gap); geoA = a; geoB = b   // back 9:16 top, front 16:9 bottom
+            }
+            com.twintake.camera.domain.FrontBackAspect.BACK_WIDE -> {
+                val (b, a) = stackedGeo(stage, gap); geoA = a; geoB = b   // back 16:9 bottom, front 9:16 top
+            }
+        }
     } else {
         val (a, b) = stackedGeo(stage, gap); geoA = a; geoB = b
     }
@@ -233,17 +282,136 @@ private fun PreviewStage(
     // B = mini / bottom / right. Draggable + expand icon in PiP; plain panel in Split.
     PreviewSurface(
         geo = geoB, slotA = false, viewModel = viewModel, state = state,
-        mediaOverlay = true, corner = 16.dp,
+        mediaOverlay = true, corner = if (pip) 16.dp else 0.dp,
         rollDeg = 0f, showGrid = state.settings.overlayGrid, showCrosshair = true, showLevel = false,
         gestures = false,
-        extraModifier = if (pip) Modifier.pointerInput(stage) {
-            detectDragGestures { change, amount ->
-                change.consume()
-                miniDrag = Offset(miniDrag.x + amount.x, miniDrag.y + amount.y)
+        // One transform detector handles both single-finger drag (reposition) and pinch (resize),
+        // so the two gestures never fight; double-tap restores the default size + position (P8).
+        extraModifier = if (pip) Modifier
+            .pointerInput(Unit) {
+                detectTransformGestures { _, pan, zoom, _ ->
+                    if (zoom != 1f) viewModel.resizePip(zoom)
+                    if (pan != Offset.Zero) viewModel.dragPip(pan.x, pan.y)
+                }
             }
-        } else Modifier,
+            .pointerInput(Unit) { detectTapGestures(onDoubleTap = { viewModel.resetPip() }) }
+        else Modifier,
         showExpand = pip, onExpand = { viewModel.toggleLayout() },
     )
+
+    // Rounded-corner radii (px) for the GL content rounding. The mini is rounded only when it FLOATS
+    // (PiP); in Split it is a full square panel on the black stage (radius 0 -> no black corners). The
+    // guide map is always a floating rounded window. Pushed to the renderer so content + border match.
+    val miniCorner = if (pip) 16.dp else 0.dp
+    val mapCorner = 12.dp
+    val miniRadiusPx = with(density) { miniCorner.toPx() }
+    val showGuide = state.showPipTracker && !frontBack
+    val guideGeo = if (showGuide) guideMapGeo(stage, state.guideMapAspect, state.guideExpanded, Offset(state.guideOffsetX, state.guideOffsetY)) else null
+    val mapRadiusPx = if (guideGeo != null) with(density) { mapCorner.toPx() } else 0f
+    androidx.compose.runtime.SideEffect { viewModel.setOverlayRadii(miniRadiusPx, mapRadiusPx) }
+
+    // Zoom guide map (P2): a separate floating wide overview + yellow crop rect, clear of the PiP mini
+    // (middle-right) and the zoom bar (below the stage). Default upper-left; draggable + expandable.
+    if (guideGeo != null) {
+        GuideMapWindow(
+            geo = guideGeo, corner = mapCorner, viewModel = viewModel,
+            expanded = state.guideExpanded, recording = state.isRecording,
+        )
+    }
+}
+
+/** Floating zoom guide-map window: a TextureView (previewC) whose GL content is the wide overview +
+ *  yellow crop rect, rounded in GL (transparent corners). Tap to recenter the crop, drag to move the
+ *  window, double-tap to reset, expand icon to enlarge. Never recorded; separate from the PiP (P2). */
+@Composable
+private fun GuideMapWindow(
+    geo: Geo,
+    corner: Dp,
+    viewModel: CameraViewModel,
+    expanded: Boolean,
+    recording: Boolean,
+) {
+    val density = LocalDensity.current
+    val wDp = with(density) { geo.w.toDp() }
+    val hDp = with(density) { geo.h.toDp() }
+    if (wDp <= 0.dp || hDp <= 0.dp) return
+    Box(
+        Modifier
+            .offset { IntOffset(geo.x.roundToInt(), geo.y.roundToInt()) }
+            .size(wDp, hDp)
+            // Drag repositions the window; tap recenters the digital crop on the tapped landmark.
+            .pointerInput(Unit) {
+                detectDragGestures { change, drag -> change.consume(); viewModel.dragGuide(drag.x, drag.y) }
+            }
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { o -> viewModel.tapGuideMap(o.x / size.width, o.y / size.height) },
+                    onDoubleTap = { viewModel.resetGuide() },
+                )
+            },
+    ) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                TextureView(ctx).apply {
+                    isOpaque = false   // GL rounded corners are alpha-0 -> reveal the main preview (P3)
+                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        private var surface: Surface? = null
+                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                            surface = Surface(st).also { viewModel.attachPreviewC(it) }
+                        }
+                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                            viewModel.attachPreviewC(null); surface?.release(); surface = null; return true
+                        }
+                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                    }
+                }
+            },
+        )
+        // Hairline rounded border (content is already rounded in GL). Red while recording.
+        PreviewFrame(recording = recording, corner = corner, fillCorners = false, modifier = Modifier.fillMaxSize())
+        // Hand (drag) affordance, top-left, matching the Samsung zoom-map reference.
+        Box(
+            Modifier.align(Alignment.TopStart).padding(4.dp).size(22.dp),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Filled.PanTool, "Drag guide map", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(13.dp)) }
+        // Expand/collapse icon (top-right of the map), clear of the framing rect which sits centrally.
+        Box(
+            Modifier.align(Alignment.TopEnd).padding(4.dp)
+                .size(22.dp).clip(RoundedCornerShape(6.dp))
+                .background(Color.Black.copy(alpha = 0.45f))
+                .pointerInput(Unit) { detectTapGestures(onTap = { viewModel.toggleGuideExpanded() }) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                if (expanded) Icons.Filled.CloseFullscreen else Icons.Filled.OpenInFull,
+                if (expanded) "Collapse guide map" else "Expand guide map",
+                tint = Color.White, modifier = Modifier.size(13.dp),
+            )
+        }
+    }
+}
+
+/** Guide-map geometry: compact floating window sized to the upright full-feed aspect (so the overview
+ *  shows the whole wide scene). Default upper-left of the stage, clear of the middle-right PiP mini and
+ *  the zoom bar below; draggable anywhere inside the stage. Expanded ~1.7x larger (P2). */
+private fun guideMapGeo(stage: Rect, aspect: Float, expanded: Boolean, drag: Offset): Geo {
+    val stageW = stage.width
+    val stageH = stage.height
+    val a = if (aspect > 0f) aspect else 0.75f
+    var w = stageW * (if (expanded) 0.58f else 0.34f)
+    var h = w / a
+    val maxH = stageH * (if (expanded) 0.62f else 0.42f)
+    if (h > maxH) { h = maxH; w = h * a }
+    val margin = stageW * 0.04f
+    val defX = stage.left + margin
+    val defY = stage.top + margin
+    val minX = stage.left + margin
+    val maxX = (stage.right - w - margin).coerceAtLeast(minX)
+    val minY = stage.top + margin
+    val maxY = (stage.bottom - h - margin).coerceAtLeast(minY)
+    return Geo((defX + drag.x).coerceIn(minX, maxX), (defY + drag.y).coerceIn(minY, maxY), w, h)
 }
 
 /** One preview surface: SurfaceView + guides + rounded frame + optional gestures/overlay. */
@@ -274,16 +442,21 @@ private fun PreviewSurface(
             .size(wDp, hDp)
             .then(extraModifier),
     ) {
-        PreviewSurfaceView(slotA, viewModel, Modifier.fillMaxSize(), mediaOverlay)
-        PreviewGuides(rollDeg = rollDeg, showGrid = showGrid, showCrosshair = showCrosshair, showLevel = showLevel, modifier = Modifier.fillMaxSize())
-        PreviewFrame(recording = state.isRecording, corner = corner, modifier = Modifier.fillMaxSize())
+        PreviewSurfaceView(slotA, viewModel, Modifier.fillMaxSize(), mediaOverlay, corner = corner)
+        PreviewGuides(rollDeg = rollDeg, showGrid = showGrid, showCrosshair = showCrosshair, showLevel = showLevel, levelValid = state.levelValid, modifier = Modifier.fillMaxSize())
+        if (slotA) FocusRing(state.focusTap, Modifier.fillMaxSize())
+        if (slotA) ViewfinderCorners(Modifier.fillMaxSize())
+        // Slot B is a TextureView whose live content is rounded IN GL with a transparent clear (alpha-0
+        // corners reveal the main preview), so only stroke its border here. Slot A is a SurfaceView on
+        // the black stage, so paint the corner slivers with the stage background.
+        PreviewFrame(recording = state.isRecording, corner = corner, fillCorners = slotA, modifier = Modifier.fillMaxSize())
         if (gestures) {
             Box(
                 Modifier.fillMaxSize()
                     .pointerInput(Unit) { detectTransformGestures { _, _, zoom, _ -> if (zoom != 1f) viewModel.pinchZoom(zoom) } }
                     .pointerInput(Unit) {
                         detectTapGestures(
-                            onTap = { o -> viewModel.tapFocusPreview(o.x / size.width, o.y / size.height, portrait = true) },
+                            onTap = { o -> viewModel.tapFocusPreview(o.x / size.width, o.y / size.height, size.width.toFloat() / size.height.toFloat()) },
                             onLongPress = { viewModel.toggleAeAfLock() },
                         )
                     },
@@ -303,23 +476,62 @@ private fun PreviewSurface(
     }
 }
 
-/** A SurfaceView bound to one preview slot (A or B); mediaOverlay lifts the mini above the main. */
+/**
+ * Preview slot widget. Slot A (the main view) stays a SurfaceView for lowest latency. Slot B (the
+ * PiP mini / second Split panel) is a TextureView: it composites WITHIN the view hierarchy, so a
+ * rounded outline genuinely clips the live content (P7) — the mini's corners reveal the main preview
+ * behind it instead of painting black wedges over it. The GL pipeline is unchanged; only the widget
+ * differs. The SurfaceTexture-backed Surface is reused across resizes (zero black frames on toggle).
+ */
 @Composable
-private fun PreviewSurfaceView(slotA: Boolean, viewModel: CameraViewModel, modifier: Modifier = Modifier, mediaOverlay: Boolean = false) {
-    AndroidView(
-        modifier = modifier,
-        factory = { ctx ->
-            SurfaceView(ctx).apply {
-                if (mediaOverlay) setZOrderMediaOverlay(true)
-                holder.addCallback(object : SurfaceHolder.Callback {
-                    private fun attach(s: Surface?) { if (slotA) viewModel.attachPreviewA(s) else viewModel.attachPreviewB(s) }
-                    override fun surfaceCreated(holder: SurfaceHolder) { attach(holder.surface) }
-                    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) { attach(holder.surface) }
-                    override fun surfaceDestroyed(holder: SurfaceHolder) { attach(null) }
-                })
-            }
-        },
-    )
+private fun PreviewSurfaceView(
+    slotA: Boolean,
+    viewModel: CameraViewModel,
+    modifier: Modifier = Modifier,
+    mediaOverlay: Boolean = false,
+    corner: Dp = 0.dp,
+) {
+    if (slotA) {
+        AndroidView(
+            modifier = modifier,
+            factory = { ctx ->
+                SurfaceView(ctx).apply {
+                    holder.addCallback(object : SurfaceHolder.Callback {
+                        override fun surfaceCreated(holder: SurfaceHolder) { viewModel.attachPreviewA(holder.surface) }
+                        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) { viewModel.attachPreviewA(holder.surface) }
+                        override fun surfaceDestroyed(holder: SurfaceHolder) { viewModel.attachPreviewA(null) }
+                    })
+                }
+            },
+        )
+    } else {
+        AndroidView(
+            modifier = modifier,
+            factory = { ctx ->
+                TextureView(ctx).apply {
+                    // Transparent so the GL rounded corners (alpha-0 via SDF discard + transparent clear)
+                    // reveal the main SurfaceView preview behind them — never black wedges (P3). No
+                    // clipToOutline: that clipped over an opaque-black GL clear and exposed black corners.
+                    isOpaque = false
+                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        private var surface: Surface? = null
+                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                            surface = Surface(st).also { viewModel.attachPreviewB(it) }
+                        }
+                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                            // Same SurfaceTexture/Surface stays valid; GL re-queries the size each frame.
+                        }
+                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                            viewModel.attachPreviewB(null)
+                            surface?.release(); surface = null
+                            return true
+                        }
+                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                    }
+                }
+            },
+        )
+    }
 }
 
 // ---- Geometry helpers (pure, pixel space) ----
@@ -332,14 +544,15 @@ private fun containGeo(screenW: Float, screenH: Float, aspect: Float): Geo {
     return Geo((screenW - w) / 2f, (screenH - h) / 2f, w, h)
 }
 
-/** Floating mini, default middle-right of the stage, draggable (clamped inside the stage). */
-private fun miniGeo(stage: Rect, portrait: Boolean, drag: Offset): Geo {
+/** Floating mini, default middle-right of the stage, draggable + pinch-resizable (clamped on-screen).
+ *  Aspect is fixed (9:16 front / 16:9 single); scale only changes size, never proportions (P8). */
+private fun miniGeo(stage: Rect, portrait: Boolean, drag: Offset, scale: Float = 1f): Geo {
     val aspect = if (portrait) 9f / 16f else 16f / 9f
     val stageW = stage.width
     val stageH = stage.height
-    var w = stageW * (if (portrait) 0.30f else 0.42f)
+    var w = com.twintake.camera.domain.PipMath.miniWidth(stageW, if (portrait) 0.30f else 0.42f, scale, 0.70f)
     var h = w / aspect
-    val maxH = stageH * 0.5f
+    val maxH = stageH * 0.6f
     if (h > maxH) { h = maxH; w = h * aspect }
     val margin = stageW * 0.04f
     val defX = stage.right - w - margin

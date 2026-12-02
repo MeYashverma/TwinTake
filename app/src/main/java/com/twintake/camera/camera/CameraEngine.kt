@@ -22,6 +22,7 @@ import android.os.HandlerThread
 import android.util.Range
 import android.util.Size
 import android.view.Surface
+import com.twintake.camera.domain.FocusMapping
 import com.twintake.camera.domain.LensMode
 import com.twintake.camera.domain.ManualMapping
 import com.twintake.camera.domain.ManualState
@@ -66,6 +67,7 @@ class CameraEngine(
     private var opened = false
     private val lock = Any()
     @Volatile private var isClosing = false
+    @Volatile private var manualPending = false
     // Set when the device drops (disconnect/error) so the ViewModel re-opens on next resume.
     @Volatile var needsReopen = false
         private set
@@ -109,7 +111,11 @@ class CameraEngine(
                         openDevice(caps.back!!.id, isFront = false)
                         openDevice(caps.front!!.id, isFront = true)
                     } else {
-                        openDevice(primary.id, isFront = facingFront)
+                        // Single-lens (front OR back): the PRIMARY camera always feeds the main GL texture
+                        // (backSurface/backTex) and the back session. Routing a single front camera through
+                        // isFront=true left frontSurface null -> no session -> frozen preview (the "mirror/
+                        // flip freezes" bug). Mirroring/rotation for front is handled in the render params.
+                        openDevice(primary.id, isFront = false)
                     }
                 } catch (e: Exception) {
                     // GL init failure / camera access error must never crash the camera thread.
@@ -292,6 +298,16 @@ class CameraEngine(
             builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, steps)
         }
         builder.set(CaptureRequest.CONTROL_AE_LOCK, aeAfLock)
+
+        // Focus: manual focus distance (diopters) when the lens supports it and the user opted in;
+        // otherwise continuous-video AF. Switching AF<->MF only rebuilds the repeating request — it
+        // never restarts the session, so the preview never freezes.
+        if (manual.focusMf && l.hasManualFocus) {
+            builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+            builder.set(CaptureRequest.LENS_FOCUS_DISTANCE, FocusMapping.diopters(manual.focusProgress, l.minFocusDistance))
+        } else if (!aeAfLock) {
+            builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+        }
     }
 
     private fun applyTorch(builder: CaptureRequest.Builder, l: LensCapabilities) {
@@ -343,7 +359,15 @@ class CameraEngine(
 
     fun setManual(state: ManualState) {
         manual = state
-        handler.post { lens?.let { l -> backBuilder?.let { applyManual(it, l); repeat(false) } } }
+        // Coalesce rapid slider updates: while one apply is queued, later calls just refresh `manual`
+        // and the queued apply picks up the latest value. Avoids flooding setRepeatingRequest (which
+        // can destabilize the preview) during a drag, while still applying the final value promptly.
+        if (manualPending) return
+        manualPending = true
+        handler.post {
+            manualPending = false
+            lens?.let { l -> backBuilder?.let { applyManual(it, l); repeat(false) } }
+        }
     }
 
     fun setTorch(on: Boolean) {
@@ -371,21 +395,35 @@ class CameraEngine(
         }
     }
 
-    /** Tap-to-focus at normalized preview coordinates (0..1). */
+    /**
+     * Tap-to-focus at normalized SENSOR coordinates (0..1). Sends a ONE-SHOT AF trigger via capture(),
+     * then returns the repeating request to IDLE. Previously AF_TRIGGER_START was left in the repeating
+     * request, re-triggering AF every frame (constant hunting, poor close-focus). Also skips re-triggering
+     * while a scan is already active, and respects CONTROL_MAX_REGIONS_AF.
+     */
     fun tapFocus(nx: Float, ny: Float) {
         handler.post {
             val l = lens ?: return@post
             val b = backBuilder ?: return@post
+            val s = backSession ?: return@post
+            if (isClosing) return@post
+            // Don't stack triggers on an in-flight scan (reduces hunting / focus pumping).
+            val afState = lastResult?.get(CaptureResult.CONTROL_AF_STATE)
+            if (afState == CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN || afState == CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN) return@post
             val active = l.sensorPixelSize
-            val size = (active.width * 0.1f).toInt().coerceAtLeast(1)
-            val cx = (nx * active.width).toInt().coerceIn(0, active.width - size)
-            val cy = (ny * active.height).toInt().coerceIn(0, active.height - size)
-            val region = MeteringRectangle(cx, cy, size, size, MeteringRectangle.METERING_WEIGHT_MAX)
-            b.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(region))
-            b.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(region))
+            if (l.maxRegionsAf > 0) {
+                val size = (active.width * 0.1f).toInt().coerceAtLeast(1)
+                val cx = (nx * active.width).toInt().coerceIn(0, active.width - size)
+                val cy = (ny * active.height).toInt().coerceIn(0, active.height - size)
+                val region = MeteringRectangle(cx, cy, size, size, MeteringRectangle.METERING_WEIGHT_MAX)
+                b.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(region))
+                b.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(region))
+            }
+            // One-shot trigger, then IDLE in the repeating request so AF settles instead of re-scanning.
             b.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
-            repeat(false)
+            runCatching { s.capture(b.build(), captureCallback, handler) }
             b.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
+            repeat(false)
         }
     }
 

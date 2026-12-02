@@ -120,3 +120,118 @@ Camera2 (front, concurrent mode) ──SurfaceTexture(OES)─┤
 - Framework code compile-checked locally against AOSP android.jar (API 35).
 - CI (`.github/workflows/build.yml`): `assembleDebug` + `testDebugUnitTest`, APK artifact.
 - On-device smoke checklist: `docs/TESTING.md`.
+
+## Deep-audit additions (Iteration 13, 2026-12-02)
+
+- **Single-lens front routing**: the primary camera (front OR back) always feeds the main GL texture and
+  the back capture session (`isFront=false`); only the concurrent Front/Back secondary uses the front
+  texture/session. Front mirror + orientation are render-param concerns, not session-routing concerns.
+- **Render ticker threading**: `CameraViewModel.startTicker` runs on `Dispatchers.Default`; it writes
+  `RenderThread.params` (@Volatile) at ~60Hz but pushes UI StateFlow changes only when values change or on
+  a throttle (level ~12Hz, elapsed 1Hz, audio meter ~10Hz). Keeps Compose responsive during 4K recording.
+- **Manual focus**: `LensCapabilities.minFocusDistance` / `hasManualFocus`; `ManualState.focusMf` +
+  `focusProgress`; `FocusMapping.diopters` maps near(0)→far(1) onto [minFocusDistance..0]; applied in
+  `CameraEngine.applyManual` via `CONTROL_AF_MODE_OFF` + `LENS_FOCUS_DISTANCE`. AF↔MF only rebuilds the
+  repeating request (no session restart). Tap-to-focus shows a transient Compose `FocusRing`.
+- **Zoom guide map (Iter16 rebuild)**: a dedicated floating GL window (`previewC` /
+  `RenderThread.drawGuideMap` / `CameraScreen.GuideMapWindow`, a third `TextureView`), NOT an inset in
+  the main view. `GuideMap.effectiveCrop` derives the yellow rect from the REAL sampler chain (guard
+  inset, digital zoom, EIS warp + intentional pan, roll AABB, cover-clip + overscan, overview
+  cover-fit), so it shrinks with zoom and moves with actual framing. The wide overview is genuine
+  (hardware pinned at min while active; digital zoom on the same texture) and the window is sized to the
+  upright full-feed aspect (`guideMapAspect`) so the whole scene shows. Tap-to-recenter pans the digital
+  crop (`GuideMap.maxPan/clampPan`, WYSIWYG); drag/expand/reset. Bold yellow rect + dark outline + small
+  center marker, no grid. The old in-main `drawTracker` and `ZoomTrackerFrame` overlay were removed.
+- **Recording safety**: start blocked while STOPPING; automatic clean stop+save when estimated remaining
+  storage <= 5s (non-timelapse).
+
+## Iteration 15 additions (2026-12-01)
+
+- **Start sync (`domain/StartSync.kt`, `record/Muxer.kt`)**: `PtsAnchor` re-anchors the muxer origin to
+  the first WRITTEN video sample; video+audio shifted by that constant (no stretching), audio lead-in
+  trimmed. GL `beginRecording`/`endRecording` attach encoder windows + clock atomically; the clock only
+  advances when an encoder window is valid. Fixes the 4K fast-forwarded opening (encoder warmup lag).
+- **Tap-to-focus (`domain/GuideMap.kt`)**: `tapToSensor` maps a preview tap through the live sampler
+  chain (zoom/warp/roll/guard/cover/rotation) to sensor AF/AE coords; `RenderThread.backBakedRotation`
+  exposes the HAL baked-rotation flag for parity. `CameraEngine.tapFocus` is a one-shot AF trigger.
+- **Level (`domain/LevelMath.kt`)**: gravity-projection roll from the rotation matrix (no gimbal lock),
+  display-rotation remap, angle-wrapping low-pass; published via `EisWarp.levelRollDeg`/`levelValid`,
+  independent of the EIS warp. Numeric readout in `PreviewGuides`.
+- **Preview clipping**: slot B (PiP mini / second Split panel) is a `TextureView`; slot A stays a
+  `SurfaceView`. `PreviewFrame.fillCorners` distinguishes them. **(Iter16: the rounded clipping moved
+  from `clipToOutline` into GL — see Iteration 16 additions; `clipToOutline` over an opaque-black clear
+  was the black-corner cause.)**
+- **Resizable PiP (`domain/PipMath.kt`)**: pinch-resize + drag (one transform detector), double-tap
+  reset; `pipScale`/`pipOffsetX/Y` in `CameraUiState` persist across mode/orientation; bounded + clamped.
+- **Independent Front/Back aspects (`domain/FrontBackAspect.kt`)**: per-camera PREVIEW aspect in PiP +
+  Split; recording format unchanged. Cycle pill in `BottomControls`.
+- **1080p60 detection**: `CapabilityProbe` probes every output size and checks fps across all qualifying
+  sizes; AE FPS range locked; `FormatSelection` downgrades honestly.
+- **Playback lifecycle**: `ReviewViewModel.pausePlayback`/`stopAndRelease` + `ReviewScreen` lifecycle
+  observer release players on leave; secondary player muted (single audible stream).
+
+## Iteration 16 additions (2026-12-02)
+
+- **4K opening (`record/VideoEncoder.kt`, `gl/RenderThread.kt`)**: low-latency encoder keys
+  (`KEY_PRIORITY=0`, `KEY_LATENCY=1`, `KEY_MAX_B_FRAMES=0`, `KEY_LOW_LATENCY=1` API30+) reduce first-
+  keyframe warm-up backpressure; `scheduleDraw` coalesces camera bursts into one pending GL draw
+  (consumes the latest frame). Comprehensive `TwinTakeRec` diagnostics report first-frame delay,
+  first-90 intervals, GL sensor-gap drops, encoder warm-up, muxer origin shift / audio lead trim, and a
+  stop summary (duration vs expected frames + genuine drops). The Iter-15 `PtsAnchor` is kept as a ~0-shift
+  sync safety-net, not a fix for lost frames. **[needs device]** for acceptance.
+- **Guide map window (`gl/RenderThread.drawGuideMap`, `ui/camera/CameraScreen.GuideMapWindow`)**: third
+  floating `TextureView` (`previewC`), wide overview + bold yellow rect from `GuideMap.effectiveCrop`;
+  tap-to-recenter (`GuideMap.maxPan/clampPan`, WYSIWYG pan in `RenderParams.panX/panY`), drag/expand/reset;
+  sized to `guideMapAspect`. Separate from Front/Back PiP; drawn only ≥15× Single Lens.
+- **True rounded clipping (`gl/Shaders.kt`)**: window-space rounded-rect SDF (`gl_FragCoord` +
+  `uResolution` + pixel radius) with a transparent clear for floating windows → alpha-0 corners reveal
+  the main `SurfaceView`. `clipToOutline` removed from the mini; `setOverlayRadii` keeps GL radius ==
+  Compose border; Split panels square. `drawSolid` resets `uRounded` so overlays aren't SDF-clipped.
+
+## Iteration 17 additions (2026-12-02)
+
+- **Photographic Styles (`domain/PhotographicStyle.kt`, `gl/Shaders.kt`)**: bounded `StyleGrade`
+  (warmth/tint/sat/contrast/bright) resolved from preset + 2D pad + undertone; `FrameProgram.setGrade`
+  applies it to every texture draw (preview + encoders, WYSIWYG), never to solid overlays. `StylesSheet`
+  (glass) with dot pad / undertone slider / presets; TopBar palette toggle.
+- **Arc zoom ruler (`domain/ArcZoomMath.kt`, `ui/components/ArcZoomSlider.kt`)**: log zoom↔t, concave-up
+  tick arc, red indicator; horizontal drag scrubs. `ZoomBar` = glass zoom pill + arc + glass preset row.
+- **Liquid glass (`ui/components/LiquidGlass.kt`)**: `liquidGlass` modifier + `GlassPanel` +
+  `GlassIconButton` (translucent gradient + rim + shadow; no universal backdrop blur). Applied to zoom
+  pill, manual drawer, styles sheet.
+- **Samsung zoom map + icon language**: `drawGuideMap` white rect + thin quadrant grid + center dot;
+  `GuideMapWindow` hand icon; `Overlays.ViewfinderCorners` bracket frame on the main view.
+- **4K warm-up (`record/VideoEncoder.kt`)**: `KEY_OPERATING_RATE` + immediate sync-frame request so the
+  first IDR emits promptly. **[needs device]** for acceptance.
+
+## Iteration 18 additions (2026-12-02)
+
+- **4K FBO fast path (`gl/FrameTarget.kt`, `gl/Shaders.kt` BlitProgram, `gl/RenderThread.kt`)**: render the
+  graded/zoomed upright back crop once to an offscreen target, then cheap-blit to both encoders (halves
+  expensive 4K sampling). Previews stay direct and draw BEFORE encoders (Record never stalls the view).
+  Robust fallback to direct draws if the FBO is unavailable.
+- **Moving zoom ring (`ui/components/ArcZoomSlider.kt`)**: tick ring scrolls under a fixed centre indicator
+  with haptic ticks on major crossings; drag moves the ring with the finger.
+- **Compact top status (`ui/camera/components/TopBar.kt`)**: small glass resolution + fps badges replace the
+  wide pill; tap opens the format drawer.
+- **Compact Styles tuner (`ui/camera/components/StylesSheet.kt`)**: small pad + thin undertone slider +
+  preset strip, seated low over the viewfinder.
+
+## Iteration 19 additions (2026-12-02)
+
+- **Top-bar fit (`ui/components/Hud.kt`, `TopBar.kt`)**: `HudIconButton` 48→40dp so all six actions incl.
+  Settings fit; tighter status badges. Fixes the Settings icon being pushed off-screen after Styles added.
+- **Full-app glass polish**: `liquidGlass` applied to `HudPill`, `Banner`, `FormatDrawer`, `LensModeToggle`,
+  aspect pill, `RecordingStatus`; top/bottom gradient scrims in `CameraScreen` for HUD legibility.
+
+## Iteration 20 additions (2026-12-02)
+
+- **Recording quality/correctness (`gl/RenderThread.kt`, `gl/Shaders.kt`)**: removed the Iter-18 offscreen
+  FBO fast-path (`FrameTarget` + `BlitProgram` deleted) — encoders sample the camera texture **once,
+  directly** via the proven `drawCoverClip` (no double resample). `drawFront` switched from `coverUvScale`
+  (UV-scale crop, fails on device) to the same **viewport-clip** cover (fixes Front/Back squeeze).
+- **Baseline sharpening (`domain/ZoomModel.kt`)**: `outputSharpen` = 0.15 floor + ramp to 1 at max zoom,
+  applied WYSIWYG so the GL feed isn't softer than the camera's ISP preview at 1×.
+- **Encode diagnostics**: one-shot `TwinTakeRec` "ENC geom" log (stream dims, rotation, upright aspect,
+  encoder px) for device verification. 4K timing relies on previews-first + encoder low-latency keys; a
+  dedicated shared-context encoder thread is the documented next step if 4K drops recur.

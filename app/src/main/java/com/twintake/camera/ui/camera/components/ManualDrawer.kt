@@ -21,11 +21,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.twintake.camera.domain.FocusMapping
 import com.twintake.camera.domain.ManualMapping
 import com.twintake.camera.domain.ManualState
 import com.twintake.camera.domain.WhiteBalance
 import com.twintake.camera.ui.camera.CameraUiState
 import com.twintake.camera.ui.components.DialSlider
+import com.twintake.camera.ui.components.liquidGlass
 import com.twintake.camera.ui.theme.CameraSurface
 import com.twintake.camera.ui.theme.Muted
 import com.twintake.camera.ui.theme.OnCamera
@@ -35,7 +37,7 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 private enum class ManualTab(val label: String) {
-    EV("EV"), TEMP("Temp"), TINT("Tint"), ISO("ISO"), SHUTTER("Shutter"), BLUR("Blur")
+    EV("EV"), TEMP("Temp"), TINT("Tint"), ISO("ISO"), SHUTTER("Shutter"), BLUR("Blur"), FOCUS("Focus")
 }
 
 /**
@@ -56,8 +58,7 @@ fun ManualDrawer(
         Column(
             modifier = modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(CameraSurface.copy(alpha = 0.94f))
+                .liquidGlass(RoundedCornerShape(18.dp))
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -108,6 +109,22 @@ fun ManualDrawer(
                     enabled = state.manualSensorSupported)
                 ManualTab.BLUR -> DialSlider("Blur", "${(m.blur * 100).roundToInt()}%", m.blur,
                     { p -> onChange { it.copy(blur = p.coerceIn(0f, 1f)) } })
+                ManualTab.FOCUS -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FocusModeChip("AF", selected = !m.focusMf, enabled = true) { onChange { it.copy(focusMf = false) } }
+                        FocusModeChip("MF", selected = m.focusMf, enabled = state.manualFocusSupported) { onChange { it.copy(focusMf = true) } }
+                    }
+                    if (m.focusMf && state.manualFocusSupported) {
+                        DialSlider("Focus", FocusMapping.label(m.focusProgress), m.focusProgress,
+                            { p -> onChange { it.copy(focusProgress = p.coerceIn(0f, 1f)) } })
+                    } else {
+                        Text(
+                            if (state.manualFocusSupported) "Continuous autofocus — tap the viewfinder to focus, long-press to lock."
+                            else "Manual focus isn't available on this camera.",
+                            style = MaterialTheme.typography.labelSmall, color = Muted,
+                        )
+                    }
+                }
             }
 
             val unsupported = (active == ManualTab.TEMP || active == ManualTab.TINT) && !state.manualWbSupported ||
@@ -126,3 +143,19 @@ private fun logProgress(value: Float, min: Float, max: Float): Float {
 
 private fun logValue(progress: Float, min: Float, max: Float): Float =
     min * (max / min).toDouble().pow(progress.coerceIn(0f, 1f).toDouble()).toFloat()
+
+/** Small AF / MF selector chip. Disabled (dimmed) when the lens has no manual focus. */
+@Composable
+private fun FocusModeChip(text: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelSmall,
+        textAlign = TextAlign.Center,
+        color = if (!enabled) Muted.copy(alpha = 0.4f) else if (selected) OnCamera else Muted,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected && enabled) RecordRed.copy(alpha = 0.9f) else androidx.compose.ui.graphics.Color.Transparent)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+    )
+}

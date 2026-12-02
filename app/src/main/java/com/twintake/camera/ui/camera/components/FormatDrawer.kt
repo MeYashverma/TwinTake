@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import com.twintake.camera.domain.FormatSelection
 import com.twintake.camera.domain.Resolution
 import com.twintake.camera.ui.camera.CameraUiState
+import com.twintake.camera.ui.components.liquidGlass
 import com.twintake.camera.ui.theme.CameraSurface
 import com.twintake.camera.ui.theme.CameraSurfaceHigh
 import com.twintake.camera.ui.theme.Muted
@@ -39,8 +40,7 @@ fun FormatDrawer(
         Column(
             modifier = modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(CameraSurface.copy(alpha = 0.96f))
+                .liquidGlass(RoundedCornerShape(18.dp))
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {

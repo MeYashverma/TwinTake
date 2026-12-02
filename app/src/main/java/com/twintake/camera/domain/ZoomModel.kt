@@ -56,6 +56,20 @@ object ZoomModel {
         PRESETS.filter { it >= range.min && it <= range.max }
 
     fun showPipTracker(total: Float): Boolean = total >= PIP_TRACKER_THRESHOLD
+
+    /**
+     * Size of the yellow tracking rectangle as a fraction of the wide mini-viewfinder, equal to the
+     * TRUE zoomed region (1/zoom) so it shrinks proportionally as zoom rises. A small floor keeps it
+     * visible at 50x-100x (where 1/zoom would be a couple of pixels); a ceiling keeps it sane near the
+     * 15x threshold. High-contrast outline + crosshair in the renderer keep it legible at the floor.
+     */
+    fun trackerFraction(total: Float): Float =
+        (1f / total.coerceAtLeast(1f)).coerceIn(0.02f, 0.5f)
+
+    /** Normalized rectangle (center + size, 0..1) of the zoomed crop inside the wide upright frame.
+     *  Computed by [GuideMap.effectiveCrop] from the real sampler chain — not a centered 1/zoom box. */
+    data class TrackerRect(val cx: Float, val cy: Float, val w: Float, val h: Float)
+
     fun zoomLockActive(total: Float, enabled: Boolean): Boolean =
         enabled && total >= ZOOM_LOCK_THRESHOLD
     fun sharpenStrength(total: Float): Float = when {
@@ -63,4 +77,13 @@ object ZoomModel {
         total >= MAX_ZOOM -> 1f
         else -> (total - SHARPEN_THRESHOLD) / (MAX_ZOOM - SHARPEN_THRESHOLD)
     }
+
+    /**
+     * Baseline detail sharpening for the GL video feed (Iteration 20). The camera's SurfaceTexture
+     * stream lacks the ISP's native output sharpening, so at 1x the recording looked soft ("not original
+     * quality"). A gentle floor restores natural crispness at every zoom, then ramps to full strength for
+     * high digital zoom. Applied to preview AND recording (WYSIWYG). Kept low to avoid halos/noise.
+     */
+    const val BASELINE_SHARPEN = 0.15f
+    fun outputSharpen(total: Float): Float = BASELINE_SHARPEN + (1f - BASELINE_SHARPEN) * sharpenStrength(total)
 }

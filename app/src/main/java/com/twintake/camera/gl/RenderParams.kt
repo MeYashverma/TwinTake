@@ -25,7 +25,17 @@ data class RenderParams(
     val frontRotation: Int = 270,
     // Per-device rotation calibration (deg), always applied on top of the computed orientation.
     val rotationOffset: Int = 0,
-    // Preview-only wide-angle zoom tracker shown past the zoom threshold (top-right of the main view).
+    // Preview-only wide-angle zoom guide map shown past the zoom threshold (top-right of the main
+    // view). The rectangle is computed in the renderer from the REAL sampler chain (GuideMap), so no
+    // fabricated center/size is published here — only whether the map is active.
     val trackerActive: Boolean = false,
-    val trackerZoomFraction: Float = 1f,   // 1/zoom: size of the zoomed region inside the wide feed
+    // Target capture frame rate, used only for GL frame-drop estimation in diagnostics (P1).
+    val fps: Int = 30,
+    // Intentional digital-crop center offset in UPRIGHT normalized space (tap-to-recenter on the guide
+    // map, P2). Applied to BOTH preview and recording (WYSIWYG); clamped by the ViewModel so the crop
+    // never leaves the wide feed. 0 = centered. Distinct from the EIS warp (stabilization).
+    val panX: Float = 0f,
+    val panY: Float = 0f,
+    // Photographic Styles grade (Iteration 17), applied to preview AND recording (WYSIWYG).
+    val style: com.twintake.camera.domain.StyleGrade = com.twintake.camera.domain.StyleGrade.NEUTRAL,
 )

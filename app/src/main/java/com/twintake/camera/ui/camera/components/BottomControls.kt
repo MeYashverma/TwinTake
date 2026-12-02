@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
@@ -35,6 +36,7 @@ import com.twintake.camera.domain.TimeFormat
 import com.twintake.camera.ui.camera.CameraUiState
 import com.twintake.camera.ui.camera.PreviewLayout
 import com.twintake.camera.ui.components.HudIconButton
+import com.twintake.camera.ui.components.liquidGlass
 import com.twintake.camera.ui.theme.CameraSurface
 import com.twintake.camera.ui.theme.HudNumberStyle
 import com.twintake.camera.ui.theme.Muted
@@ -56,6 +58,7 @@ fun BottomControls(
     onLastReview: () -> Unit,
     onLensMode: (LensMode) -> Unit,
     onToggleLayout: () -> Unit,
+    onCycleAspect: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -97,6 +100,20 @@ fun BottomControls(
         }
         if (!state.isRecording) {
             LensModeToggle(state.lensMode, state.formatCaps.concurrentFrontBack, onLensMode)
+            // Front/Back independent preview aspect assignment (P9). Preview-only; files keep their format.
+            if (state.lensMode == LensMode.FRONT_BACK) {
+                Row(
+                    modifier = Modifier
+                        .liquidGlass(RoundedCornerShape(50))
+                        .clickable(onClick = onCycleAspect)
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(Icons.Filled.AspectRatio, null, tint = Muted, modifier = Modifier.size(15.dp))
+                    Text(state.frontBackAspect.label, style = MaterialTheme.typography.labelMedium, color = OnCamera)
+                }
+            }
         }
     }
 }
@@ -124,7 +141,7 @@ private fun ShutterButton(state: CameraUiState, onClick: () -> Unit) {
 @Composable
 private fun LensModeToggle(mode: LensMode, concurrentSupported: Boolean, onSelect: (LensMode) -> Unit) {
     Row(
-        modifier = Modifier.clip(RoundedCornerShape(50)).background(CameraSurface.copy(alpha = 0.85f)).padding(3.dp),
+        modifier = Modifier.liquidGlass(RoundedCornerShape(50)).padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         for (m in listOf(LensMode.SINGLE, LensMode.FRONT_BACK)) {
@@ -154,8 +171,7 @@ fun RecordingStatus(state: CameraUiState, onStop: () -> Unit, modifier: Modifier
     if (!state.isRecording) return
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(CameraSurface.copy(alpha = 0.9f))
+            .liquidGlass(RoundedCornerShape(50))
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
