@@ -73,8 +73,8 @@ class RenderThread {
                     setOnFrameAvailableListener({ handler.post { drawFrame() } }, handler)
                 }
                 backSurface = Surface(backSt)
-                pendingA?.let { previewA = WindowSurface(core!!, it); previewASurface = it }
-                pendingB?.let { previewB = WindowSurface(core!!, it); previewBSurface = it }
+                pendingA?.let { previewA = safeWindow(it); previewASurface = it }
+                pendingB?.let { previewB = safeWindow(it); previewBSurface = it }
             } catch (e: Exception) {
                 onError?.invoke("GL init failed: ${e.message}")
             } finally {
@@ -129,11 +129,11 @@ class RenderThread {
         handler.post {
             if (a !== previewASurface) {
                 previewA?.release(); previewA = null; previewASurface = a
-                if (a != null && core != null) previewA = WindowSurface(core!!, a)
+                previewA = safeWindow(a)
             }
             if (b !== previewBSurface) {
                 previewB?.release(); previewB = null; previewBSurface = b
-                if (b != null && core != null) previewB = WindowSurface(core!!, b)
+                previewB = safeWindow(b)
             }
         }
     }
@@ -143,9 +143,16 @@ class RenderThread {
         handler.post {
             portrait?.release(); portrait = null
             landscape?.release(); landscape = null
-            if (portraitSurface != null) portrait = WindowSurface(core!!, portraitSurface)
-            if (landscapeSurface != null) landscape = WindowSurface(core!!, landscapeSurface)
+            portrait = safeWindow(portraitSurface)
+            landscape = safeWindow(landscapeSurface)
         }
+    }
+
+    /** Create an EGL window only for a live Surface + context; never throws (returns null otherwise). */
+    private fun safeWindow(surface: Surface?): WindowSurface? {
+        val c = core ?: return null
+        if (surface == null || !surface.isValid) return null
+        return runCatching { WindowSurface(c, surface) }.getOrNull()
     }
 
     // Frame pacing: this runs on the GL thread, driven directly by SurfaceTexture.onFrameAvailable
@@ -155,14 +162,18 @@ class RenderThread {
     private fun drawFrame() {
         val prog = program ?: return
         val st = backSt ?: return
+        val c = core ?: return
         try {
-            st.updateTexImage()
+            // Guarantee a valid current context for updateTexImage even if the previous frame's
+            // preview window was destroyed by a Compose resize/toggle (else native crash on some HALs).
+            c.makePbufferCurrent()
+            if (runCatching { st.updateTexImage() }.isFailure) return
             st.getTransformMatrix(backMat)
             val ts = st.timestamp
             val p = params
             val frontReady = p.frontBackMode && frontSt != null
             if (frontReady) {
-                frontSt?.let { it.updateTexImage(); it.getTransformMatrix(frontMat) }
+                frontSt?.let { runCatching { it.updateTexImage() }; it.getTransformMatrix(frontMat) }
             }
 
             val pts = clock?.pts(ts)
@@ -186,13 +197,16 @@ class RenderThread {
             }
         } catch (e: Exception) {
             onError?.invoke("Render error: ${e.message}")
+        } finally {
+            // Never leave a (possibly destroyed) preview window current between frames.
+            runCatching { c.makePbufferCurrent() }
         }
     }
 
     /** Draw a back-camera crop filling the surface (the surface is shaped to the output aspect). */
     private fun drawBack(win: WindowSurface, prog: FrameProgram, crop: CropGeometry.Rect,
                          rotation: Int, p: RenderParams, pts: Long, tracker: Boolean) {
-        win.makeCurrent()
+        if (!win.makeCurrent()) return   // surface destroyed/resized -> skip this frame, never crash
         GLES20.glViewport(0, 0, win.width, win.height)
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         GLES20.glClearColor(0f, 0f, 0f, 1f)
@@ -208,7 +222,7 @@ class RenderThread {
 
     /** Draw the front camera filling the surface (Front/Back second file/preview). */
     private fun drawFront(win: WindowSurface, prog: FrameProgram, p: RenderParams, pts: Long) {
-        win.makeCurrent()
+        if (!win.makeCurrent()) return
         GLES20.glViewport(0, 0, win.width, win.height)
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         GLES20.glClearColor(0f, 0f, 0f, 1f)

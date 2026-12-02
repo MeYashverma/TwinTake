@@ -5,6 +5,8 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Handler
+import android.os.HandlerThread
 import com.twintake.camera.domain.EisMath
 import com.twintake.camera.domain.ZoomModel
 import kotlin.math.abs
@@ -65,13 +67,21 @@ class GyroStabilizer(context: Context) : SensorEventListener {
     private var lastGyroNs = 0L
 
     private var running = false
+    private var sensorThread: HandlerThread? = null
+    private var sensorHandler: Handler? = null
 
     val available: Boolean get() = gyroSensor != null || rotationSensor != null
 
     fun start() {
         if (running) return
-        gyroSensor?.let { sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_FASTEST) }
-        rotationSensor?.let { sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_FASTEST) }
+        // Deliver high-rate sensor events on a dedicated thread, not the main UI thread (FASTEST can
+        // be hundreds of Hz). warp is @Volatile so the GL/render ticker reads it safely.
+        val t = HandlerThread("TwinTake-Gyro").apply { start() }
+        sensorThread = t
+        val h = Handler(t.looper)
+        sensorHandler = h
+        gyroSensor?.let { sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_FASTEST, h) }
+        rotationSensor?.let { sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_FASTEST, h) }
         running = true
         rvInit = false; gyroInit = false; lastRvNs = 0L; lastGyroNs = 0L
     }
@@ -79,6 +89,9 @@ class GyroStabilizer(context: Context) : SensorEventListener {
     fun stop() {
         if (!running) return
         sensorManager.unregisterListener(this)
+        sensorThread?.quitSafely()
+        sensorThread = null
+        sensorHandler = null
         running = false
         warp = EisWarp()
     }

@@ -52,19 +52,26 @@ class EglCore {
         val pbAttribs = intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE)
         pbuffer = EGL14.eglCreatePbufferSurface(display, config, pbAttribs, 0)
         check(pbuffer != EGL14.EGL_NO_SURFACE) { "pbuffer creation failed" }
-        makeCurrent(pbuffer)
+        check(makeCurrent(pbuffer)) { "pbuffer makeCurrent failed" }
     }
 
+    /** Returns EGL_NO_SURFACE (never throws) if the Surface is invalid or the call fails. */
     fun createWindowSurface(surface: Surface): EGLSurface {
         val attribs = intArrayOf(EGL14.EGL_NONE)
         val s = EGL14.eglCreateWindowSurface(display, config, surface, attribs, 0)
-        check(s != EGL14.EGL_NO_SURFACE) { "eglCreateWindowSurface failed" }
-        return s
+        return s ?: EGL14.EGL_NO_SURFACE
     }
 
-    fun makeCurrent(surface: EGLSurface) {
-        check(EGL14.eglMakeCurrent(display, surface, surface, context)) { "eglMakeCurrent failed" }
-    }
+    /** Returns false (never throws) if the context/surface is no longer current-able. */
+    fun makeCurrent(surface: EGLSurface): Boolean =
+        EGL14.eglMakeCurrent(display, surface, surface, context)
+
+    /**
+     * Restore the 1x1 pbuffer as the current surface. Called between frames so the context always has
+     * a valid drawable — SurfaceTexture.updateTexImage() requires a current context, and leaving a
+     * since-destroyed preview window current would make it fail (or crash natively on some drivers).
+     */
+    fun makePbufferCurrent(): Boolean = makeCurrent(pbuffer)
 
     fun swapBuffers(surface: EGLSurface): Boolean = EGL14.eglSwapBuffers(display, surface)
 

@@ -1,7 +1,9 @@
 package com.twintake.camera.camera
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Rect
 import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCaptureSession
@@ -37,6 +39,7 @@ class CameraEngine(
     private val caps: DeviceCapabilities,
     private val render: RenderThread,
 ) {
+    private val appContext = context.applicationContext
     private val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     private lateinit var thread: HandlerThread
     private lateinit var handler: Handler
@@ -81,26 +84,37 @@ class CameraEngine(
     @SuppressLint("MissingPermission")
     fun open(lensMode: LensMode, facingFront: Boolean, streamSize: Size, fps: Int, stabilization: Boolean) {
         if (!::handler.isInitialized) return
+        // Never call openCamera without the runtime permission (avoids a SecurityException crash).
+        if (appContext.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            onError?.invoke("Camera permission needed")
+            return
+        }
         // Serialize open/close on the camera thread so a resume can never race a pause.
         handler.post {
             synchronized(lock) {
-                closeInternalLocked()
-                isClosing = false
-                needsReopen = false
-                this.streamSize = streamSize
-                this.fps = fps
-                this.stabilization = stabilization
-                val primary = if (facingFront) caps.front else caps.back
-                if (primary == null) { onError?.invoke("No camera available"); return@synchronized }
-                lens = primary
-                render.setBufferSize(streamSize.width, streamSize.height)
-                backSurface = render.awaitInputSurface()
-                if (lensMode == LensMode.FRONT_BACK && caps.hasConcurrent && Build.VERSION.SDK_INT >= 30) {
-                    frontSurface = render.frontInputSurface()
-                    openDevice(caps.back!!.id, isFront = false)
-                    openDevice(caps.front!!.id, isFront = true)
-                } else {
-                    openDevice(primary.id, isFront = facingFront)
+                try {
+                    closeInternalLocked()
+                    isClosing = false
+                    needsReopen = false
+                    this.streamSize = streamSize
+                    this.fps = fps
+                    this.stabilization = stabilization
+                    val primary = if (facingFront) caps.front else caps.back
+                    if (primary == null) { onError?.invoke("No camera available"); return@synchronized }
+                    lens = primary
+                    render.setBufferSize(streamSize.width, streamSize.height)
+                    backSurface = render.awaitInputSurface()
+                    if (lensMode == LensMode.FRONT_BACK && caps.hasConcurrent && Build.VERSION.SDK_INT >= 30) {
+                        frontSurface = render.frontInputSurface()
+                        openDevice(caps.back!!.id, isFront = false)
+                        openDevice(caps.front!!.id, isFront = true)
+                    } else {
+                        openDevice(primary.id, isFront = facingFront)
+                    }
+                } catch (e: Exception) {
+                    // GL init failure / camera access error must never crash the camera thread.
+                    onError?.invoke("Couldn't start the camera: ${e.message}")
+                    needsReopen = true
                 }
             }
         }
@@ -197,38 +211,43 @@ class CameraEngine(
      * auto-exposure from lengthening frames and dropping FPS mid-recording in low light.
      */
     private fun lockFps(builder: CaptureRequest.Builder, l: LensCapabilities) {
+        // Never force a range the device doesn't advertise. bestFpsRange only returns a member of
+        // aeFpsRanges when it's non-empty; if we couldn't read the list, leave the template default.
+        if (l.aeFpsRanges.isEmpty()) return
         val r = l.bestFpsRange(fps)
-        builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(r.first, r.second))
+        runCatching { builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(r.first, r.second)) }
     }
 
     private fun applyStabilization(builder: CaptureRequest.Builder, l: LensCapabilities) {
-        if (!stabilization) {
-            builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
-            builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF)
-            return
-        }
-        // Prefer PREVIEW_STABILIZATION (API 33+): it warps the stream we feed to GL and lets the
-        // HAL combine hardware + software stabilization, overriding OIS. Fall back to classic ON,
-        // then OIS alone. This is set at every resolution/fps; where the HAL can't stabilize 4K60
-        // it reports OFF and the gyro EIS crop (GyroStabilizer -> GL warp) keeps footage steady.
-        when {
-            l.hasPreviewStabilization && Build.VERSION.SDK_INT >= 33 -> {
-                builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION)
+        // Every key is set ONLY to a value the lens advertises (hasVideoEis / hasPreviewStabilization
+        // come from CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES; hasOis from
+        // LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION). Wrapped so an odd HAL can never crash us.
+        try {
+            val canEis = l.hasVideoEis || l.hasPreviewStabilization
+            if (!stabilization) {
+                if (canEis) builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+                if (l.hasOis) builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF)
+                return
             }
-            l.hasVideoEis -> {
-                builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON)
-                // OIS complements EIS (optical absorbs high-frequency shake, EIS the low-frequency
-                // drift). Enable both only when the lens actually reports OIS, so we never set an
-                // unsupported key that could make the HAL silently disable stabilization.
-                builder.set(
-                    CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
-                    if (l.hasOis) CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON else CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF,
-                )
+            // Prefer PREVIEW_STABILIZATION (API 33+): warps the GL-fed stream (viewfinder + recording)
+            // and lets the HAL combine hardware + software stabilization. Else classic ON (+OIS when
+            // supported), else OIS alone. Where the HAL can't stabilize 4K60 it reports OFF and the
+            // gyro EIS crop keeps footage steady.
+            when {
+                l.hasPreviewStabilization && Build.VERSION.SDK_INT >= 33 -> {
+                    builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION)
+                }
+                l.hasVideoEis -> {
+                    builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON)
+                    if (l.hasOis) builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)
+                }
+                l.hasOis -> {
+                    if (canEis) builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+                    builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)
+                }
             }
-            l.hasOis -> {
-                builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
-                builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)
-            }
+        } catch (e: Exception) {
+            // Unsupported key on this device -> leave the template defaults; never crash.
         }
     }
 

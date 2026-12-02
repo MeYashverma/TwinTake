@@ -216,6 +216,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun openCamera() {
+        // Hard gate: never open the camera or start the gyro pipeline without both runtime permissions.
+        val app = getApplication<Application>()
+        val ok = app.checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED &&
+            app.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!ok) return
         val c = caps ?: return
         val s = _state.value
         val lens = if (s.facingFront) c.front else c.back
