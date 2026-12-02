@@ -49,6 +49,8 @@ class VideoEncoder(
             setInteger(MediaFormat.KEY_PRIORITY, 0)                 // realtime priority
             setInteger(MediaFormat.KEY_LATENCY, 1)                  // buffer at most ~1 frame
             setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)             // no B-frame reorder delay (API 29+)
+            // Hint the codec to sustain at least the target rate (helps 4K allocate realtime resources).
+            runCatching { setInteger(MediaFormat.KEY_OPERATING_RATE, fps) }
             if (android.os.Build.VERSION.SDK_INT >= 30) {
                 runCatching { setInteger(MediaFormat.KEY_LOW_LATENCY, 1) }
             }
@@ -56,6 +58,13 @@ class VideoEncoder(
         codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         inputSurface = codec.createInputSurface()
         codec.start()
+        // Emit the first IDR immediately instead of waiting for the GOP scheduler, so the opening
+        // frame is a keyframe as soon as the first surface buffer arrives (4K warm-up, P1).
+        runCatching {
+            codec.setParameters(android.os.Bundle().apply {
+                putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
+            })
+        }
     }
 
     fun startDrain() {

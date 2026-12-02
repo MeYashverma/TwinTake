@@ -11,6 +11,7 @@ import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Timelapse
 import androidx.compose.material.icons.outlined.Article
@@ -34,6 +35,7 @@ fun TopBar(
     onTimelapse: () -> Unit,
     onFlip: () -> Unit,
     onSettings: () -> Unit,
+    onStyles: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val res = state.resolved
@@ -66,6 +68,11 @@ fun TopBar(
             HudIconButton(
                 icon = Icons.Filled.Cameraswitch, label = "Flip camera", onClick = onFlip,
                 enabled = state.lensMode != LensMode.FRONT_BACK && !state.isRecording,
+            )
+            HudIconButton(
+                icon = Icons.Filled.Palette, label = "Photographic Styles", onClick = onStyles,
+                active = state.stylesOpen || state.stylePresetId != "standard",
+                tint = if (state.stylePresetId != "standard") WarnAmber else com.twintake.camera.ui.theme.Muted,
             )
             HudIconButton(icon = Icons.Filled.Settings, label = "Settings", onClick = onSettings)
         }

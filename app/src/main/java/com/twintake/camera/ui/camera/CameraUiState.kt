@@ -77,6 +77,12 @@ data class CameraUiState(
     // Upright full-feed aspect (w/h) used to size the guide-map window so the overview shows the whole
     // wide scene and tap->pan maps exactly. Updated on orientation/camera change (P2).
     val guideMapAspect: Float = 0.75f,
+    // Photographic Styles (Iteration 17): preset + 2D pad + undertone; resolved to a GL grade.
+    val stylePresetId: String = "standard",
+    val stylePadX: Float = 0f,
+    val stylePadY: Float = 0f,
+    val styleUndertone: Float = 0f,
+    val stylesOpen: Boolean = false,
     val quarterTurns: Int = 0,
     val sensorW: Int = 1920,
     val sensorH: Int = 1440,

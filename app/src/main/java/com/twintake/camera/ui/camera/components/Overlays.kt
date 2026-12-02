@@ -243,3 +243,30 @@ fun FocusRing(tap: FocusTap?, modifier: Modifier = Modifier) {
 // ZoomTrackerFrame removed (Iter16): the zoom guide map is now a dedicated floating GL window
 // (RenderThread.drawGuideMap + GuideMapWindow), rounded in GL with transparent corners. The old
 // in-main inset + black corner-sliver overlay is gone (it painted black wedges over the live feed).
+
+/**
+ * Bracket-corner viewfinder frame (Iteration 17 icon language, pro-camera reference). Four thin
+ * L-shaped corner brackets inset from the edges — reads as a dedicated camera viewfinder without a
+ * dominating grid. Compose-only; never recorded.
+ */
+@Composable
+fun ViewfinderCorners(modifier: Modifier = Modifier, color: Color = Color.White.copy(alpha = 0.55f)) {
+    Canvas(modifier = modifier) {
+        val inset = 14.dp.toPx()
+        val len = 22.dp.toPx()
+        val sw = 2.dp.toPx()
+        val l = inset; val t = inset; val r = size.width - inset; val b = size.height - inset
+        // top-left
+        drawLine(color, Offset(l, t), Offset(l + len, t), strokeWidth = sw)
+        drawLine(color, Offset(l, t), Offset(l, t + len), strokeWidth = sw)
+        // top-right
+        drawLine(color, Offset(r, t), Offset(r - len, t), strokeWidth = sw)
+        drawLine(color, Offset(r, t), Offset(r, t + len), strokeWidth = sw)
+        // bottom-left
+        drawLine(color, Offset(l, b), Offset(l + len, b), strokeWidth = sw)
+        drawLine(color, Offset(l, b), Offset(l, b - len), strokeWidth = sw)
+        // bottom-right
+        drawLine(color, Offset(r, b), Offset(r - len, b), strokeWidth = sw)
+        drawLine(color, Offset(r, b), Offset(r, b - len), strokeWidth = sw)
+    }
+}

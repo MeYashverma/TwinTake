@@ -36,4 +36,6 @@ data class RenderParams(
     // never leaves the wide feed. 0 = centered. Distinct from the EIS warp (stabilization).
     val panX: Float = 0f,
     val panY: Float = 0f,
+    // Photographic Styles grade (Iteration 17), applied to preview AND recording (WYSIWYG).
+    val style: com.twintake.camera.domain.StyleGrade = com.twintake.camera.domain.StyleGrade.NEUTRAL,
 )

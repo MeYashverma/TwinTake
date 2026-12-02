@@ -243,6 +243,12 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(guideExpanded = false, guideOffsetX = 0f, guideOffsetY = 0f, guidePanX = 0f, guidePanY = 0f) }
     }
 
+    // ---- Photographic Styles (Iteration 17) ----
+    fun toggleStyles() { _state.update { it.copy(stylesOpen = !it.stylesOpen) } }
+    fun setStylePreset(id: String) { _state.update { it.copy(stylePresetId = id) } }
+    fun setStylePad(x: Float, y: Float) { _state.update { it.copy(stylePadX = x, stylePadY = y) } }
+    fun setStyleUndertone(v: Float) { _state.update { it.copy(styleUndertone = v) } }
+
     /** Layout Switcher (and the PiP expand icon): PiP <-> Split, in both camera modes. */
     fun toggleLayout() {
         _state.update { it.copy(layout = if (it.layout == PreviewLayout.PIP) PreviewLayout.SPLIT else PreviewLayout.PIP) }
@@ -703,6 +709,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     // so it auto-shrinks on zoom-out and resets to 0 on camera switch / below 15x.
                     panX = if (trackerOn) com.twintake.camera.domain.GuideMap.clampPan(s.guidePanX, displayZoom) else 0f,
                     panY = if (trackerOn) com.twintake.camera.domain.GuideMap.clampPan(s.guidePanY, displayZoom) else 0f,
+                    style = com.twintake.camera.domain.PhotographicStyle.resolve(s.stylePresetId, s.stylePadX, s.stylePadY, s.styleUndertone),
                 )
                 // Throttle UI recomposition: push zoom only while it actually changes (zoom animation),
                 // the level at ~12Hz, and elapsed only when the second ticks. At idle this pushes almost

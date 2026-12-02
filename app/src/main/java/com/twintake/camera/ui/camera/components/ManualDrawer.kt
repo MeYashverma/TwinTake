@@ -27,6 +27,7 @@ import com.twintake.camera.domain.ManualState
 import com.twintake.camera.domain.WhiteBalance
 import com.twintake.camera.ui.camera.CameraUiState
 import com.twintake.camera.ui.components.DialSlider
+import com.twintake.camera.ui.components.liquidGlass
 import com.twintake.camera.ui.theme.CameraSurface
 import com.twintake.camera.ui.theme.Muted
 import com.twintake.camera.ui.theme.OnCamera
@@ -57,8 +58,7 @@ fun ManualDrawer(
         Column(
             modifier = modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(CameraSurface.copy(alpha = 0.94f))
+                .liquidGlass(RoundedCornerShape(18.dp))
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {

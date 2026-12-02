@@ -263,6 +263,9 @@ class RenderThread {
             backBakedRotation = Orientation.stHasBakedRotation(backMat)
             val ts = st.timestamp
             val p = params
+            // Photographic Styles grade (Iter17): set once per frame; applies to all texture draws
+            // (preview + encoders), never to solid overlays. Neutral grade is a no-op.
+            prog.setGrade(p.style)
             // Frame-drop diagnostics (P1): a sensor-timestamp gap larger than ~1.5 frame periods means
             // intermediate camera frames were dropped (updateTexImage latches only the latest). Count
             // and log them so missing opening frames are REPORTED, never hidden by the PTS anchor.
@@ -456,24 +459,30 @@ class RenderThread {
         val cyp = (rect.cy * win.height).toInt().coerceIn(bh / 2, win.height - bh / 2)
         val bx = cxp - bw / 2
         val by = cyp - bh / 2
-        val t = (win.width * 0.022f).toInt().coerceIn(3, 7)   // bold, high-contrast border
+        // Samsung-style (Iter17 reference): thin white quadrant grid + a crisp WHITE framing rectangle
+        // with a subtle dark outline + a small white center dot. Clean, not a dominating grid.
+        val grid = (win.width * 0.006f).toInt().coerceIn(1, 2)
+        val t = (win.width * 0.016f).toInt().coerceIn(2, 5)
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
-        // Dark outline just outside the yellow frame so it reads on bright AND dark scenes.
-        val o = (t * 0.8f).toInt().coerceAtLeast(2)
-        solidRect(prog, bx - o, by + bh, bw + 2 * o, o, 0f, 0f, 0f, 0.75f)
-        solidRect(prog, bx - o, by - o, bw + 2 * o, o, 0f, 0f, 0f, 0.75f)
-        solidRect(prog, bx - o, by - o, o, bh + 2 * o, 0f, 0f, 0f, 0.75f)
-        solidRect(prog, bx + bw, by - o, o, bh + 2 * o, 0f, 0f, 0f, 0.75f)
-        // Bright yellow frame.
-        solidRect(prog, bx, by + bh - t, bw, t, 1f, 0.92f, 0.10f, 1f)
-        solidRect(prog, bx, by, bw, t, 1f, 0.92f, 0.10f, 1f)
-        solidRect(prog, bx, by, t, bh, 1f, 0.92f, 0.10f, 1f)
-        solidRect(prog, bx + bw - t, by, t, bh, 1f, 0.92f, 0.10f, 1f)
-        // Small center target marker (precise aim point), with a dark halo for contrast.
-        val m = (t * 1.6f).toInt().coerceAtLeast(4)
+        // Thin white cross grid (quadrants), low alpha so the scene reads through.
+        solidRect(prog, win.width / 2 - grid / 2, 0, grid, win.height, 1f, 1f, 1f, 0.45f)
+        solidRect(prog, 0, win.height / 2 - grid / 2, win.width, grid, 1f, 1f, 1f, 0.45f)
+        // Dark outline just outside the white frame so it reads on bright AND dark scenes.
+        val o = (t * 0.8f).toInt().coerceAtLeast(1)
+        solidRect(prog, bx - o, by + bh, bw + 2 * o, o, 0f, 0f, 0f, 0.7f)
+        solidRect(prog, bx - o, by - o, bw + 2 * o, o, 0f, 0f, 0f, 0.7f)
+        solidRect(prog, bx - o, by - o, o, bh + 2 * o, 0f, 0f, 0f, 0.7f)
+        solidRect(prog, bx + bw, by - o, o, bh + 2 * o, 0f, 0f, 0f, 0.7f)
+        // White framing rectangle.
+        solidRect(prog, bx, by + bh - t, bw, t, 1f, 1f, 1f, 1f)
+        solidRect(prog, bx, by, bw, t, 1f, 1f, 1f, 1f)
+        solidRect(prog, bx, by, t, bh, 1f, 1f, 1f, 1f)
+        solidRect(prog, bx + bw - t, by, t, bh, 1f, 1f, 1f, 1f)
+        // Small white center dot (precise aim point) with a dark halo.
+        val m = (t * 1.8f).toInt().coerceAtLeast(4)
         solidRect(prog, cxp - m / 2 - 1, cyp - m / 2 - 1, m + 2, m + 2, 0f, 0f, 0f, 0.7f)
-        solidRect(prog, cxp - m / 2, cyp - m / 2, m, m, 1f, 0.92f, 0.10f, 1f)
+        solidRect(prog, cxp - m / 2, cyp - m / 2, m, m, 1f, 1f, 1f, 1f)
         GLES20.glDisable(GLES20.GL_BLEND)
         win.swap(ts)
     }

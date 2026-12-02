@@ -26,6 +26,11 @@ class FrameProgram {
     private var uResolution = 0
     private var uSolid = 0
     private var uSolidColor = 0
+    private var uWarmth = 0
+    private var uTint = 0
+    private var uSat = 0
+    private var uContrast = 0
+    private var uBright = 0
 
     private val quad: FloatBuffer = ByteBuffer.allocateDirect(16 * 4)
         .order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
@@ -50,6 +55,25 @@ class FrameProgram {
         uResolution = GLES20.glGetUniformLocation(program, "uResolution")
         uSolid = GLES20.glGetUniformLocation(program, "uSolid")
         uSolidColor = GLES20.glGetUniformLocation(program, "uSolidColor")
+        uWarmth = GLES20.glGetUniformLocation(program, "uWarmth")
+        uTint = GLES20.glGetUniformLocation(program, "uTint")
+        uSat = GLES20.glGetUniformLocation(program, "uSat")
+        uContrast = GLES20.glGetUniformLocation(program, "uContrast")
+        uBright = GLES20.glGetUniformLocation(program, "uBright")
+    }
+
+    /**
+     * Set the Photographic Styles grade uniforms (persist across draws until changed). Applied only to
+     * texture samples (solid overlays return early), so the guide rect / overlays are never graded.
+     * Called once per frame by the renderer; cheap (5 uniform floats).
+     */
+    fun setGrade(g: com.twintake.camera.domain.StyleGrade) {
+        GLES20.glUseProgram(program)
+        GLES20.glUniform1f(uWarmth, g.warmth)
+        GLES20.glUniform1f(uTint, g.tint)
+        GLES20.glUniform1f(uSat, g.saturation)
+        GLES20.glUniform1f(uContrast, g.contrast)
+        GLES20.glUniform1f(uBright, g.brightness)
     }
 
     fun draw(textureId: Int, texMatrix: FloatArray, texelW: Float, texelH: Float,
@@ -133,6 +157,11 @@ class FrameProgram {
             uniform vec2 uResolution;
             uniform float uSolid;
             uniform vec4 uSolidColor;
+            uniform float uWarmth;
+            uniform float uTint;
+            uniform float uSat;
+            uniform float uContrast;
+            uniform float uBright;
 
             vec4 sample(vec2 uv) { return texture2D(uTexture, uv); }
 
@@ -163,6 +192,19 @@ class FrameProgram {
                     vec4 w = sample(vTexCoord - vec2(px.x, 0.0));
                     float k = uSharpen * 0.6;
                     c = clamp(c * (1.0 + 4.0 * k) - (n + s + e + w) * k, 0.0, 1.0);
+                }
+                // Photographic Styles grade (Iteration 17): warmth/tint -> saturation -> contrast/bright.
+                // Neutral (all 0) is a no-op. Applied to preview AND recording (WYSIWYG).
+                if (abs(uWarmth) + abs(uTint) + abs(uSat) + abs(uContrast) + abs(uBright) > 0.001) {
+                    c.r *= 1.0 + uWarmth * 0.18;
+                    c.b *= 1.0 - uWarmth * 0.18;
+                    c.g *= 1.0 + uTint * 0.12;
+                    c.r *= 1.0 - uTint * 0.06;
+                    c.b *= 1.0 - uTint * 0.06;
+                    float luma = dot(c.rgb, vec3(0.299, 0.587, 0.114));
+                    c.rgb = mix(vec3(luma), c.rgb, clamp(1.0 + uSat, 0.0, 2.0));
+                    c.rgb = (c.rgb - 0.5) * (1.0 + uContrast * 0.5) + 0.5 + uBright * 0.25;
+                    c.rgb = clamp(c.rgb, 0.0, 1.0);
                 }
                 if (uRounded > 0.5) {
                     // Window-space rounded-rect SDF (gl_FragCoord is in window pixels, y-up), so the

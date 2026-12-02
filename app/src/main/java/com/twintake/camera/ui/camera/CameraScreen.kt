@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -66,9 +67,11 @@ import com.twintake.camera.ui.camera.components.PreviewFrame
 import com.twintake.camera.ui.camera.components.PreviewGuides
 import com.twintake.camera.ui.camera.components.ProjectSheet
 import com.twintake.camera.ui.camera.components.RecordingStatus
+import com.twintake.camera.ui.camera.components.StylesSheet
 import com.twintake.camera.ui.camera.components.TeleprompterOverlay
 import com.twintake.camera.ui.camera.components.TeleprompterSheet
 import com.twintake.camera.ui.camera.components.TopBar
+import com.twintake.camera.ui.camera.components.ViewfinderCorners
 import com.twintake.camera.ui.camera.components.ZoomBar
 import com.twintake.camera.ui.components.Banner
 import com.twintake.camera.ui.components.HudPill
@@ -134,6 +137,7 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
                     onTimelapse = viewModel::toggleTimelapse,
                     onFlip = viewModel::flipCamera,
                     onSettings = onSettings,
+                    onStyles = viewModel::toggleStyles,
                 )
                 FormatDrawer(
                     state = state,
@@ -187,6 +191,18 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
             }
             state.countdown?.let { CountdownOverlay(it) }
             if (!state.hasPermission) PermissionRationale(Modifier.align(Alignment.Center))
+
+            // Photographic Styles tuner (Iteration 17): liquid-glass sheet over the lower viewfinder.
+            if (state.stylesOpen) {
+                StylesSheet(
+                    presetId = state.stylePresetId, padX = state.stylePadX, padY = state.stylePadY,
+                    undertone = state.styleUndertone,
+                    onPreset = viewModel::setStylePreset, onPad = viewModel::setStylePad,
+                    onUndertone = viewModel::setStyleUndertone, onClose = viewModel::toggleStyles,
+                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 150.dp),
+                )
+            }
         }
 
         if (state.projectSheetOpen) ProjectSheet(state, viewModel::selectProject, viewModel::createProject, viewModel::toggleProjectSheet)
@@ -343,7 +359,12 @@ private fun GuideMapWindow(
         )
         // Hairline rounded border (content is already rounded in GL). Red while recording.
         PreviewFrame(recording = recording, corner = corner, fillCorners = false, modifier = Modifier.fillMaxSize())
-        // Expand/collapse icon (top-right of the map), clear of the yellow rect which sits centrally.
+        // Hand (drag) affordance, top-left, matching the Samsung zoom-map reference.
+        Box(
+            Modifier.align(Alignment.TopStart).padding(4.dp).size(22.dp),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Filled.PanTool, "Drag guide map", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(13.dp)) }
+        // Expand/collapse icon (top-right of the map), clear of the framing rect which sits centrally.
         Box(
             Modifier.align(Alignment.TopEnd).padding(4.dp)
                 .size(22.dp).clip(RoundedCornerShape(6.dp))
@@ -412,6 +433,7 @@ private fun PreviewSurface(
         PreviewSurfaceView(slotA, viewModel, Modifier.fillMaxSize(), mediaOverlay, corner = corner)
         PreviewGuides(rollDeg = rollDeg, showGrid = showGrid, showCrosshair = showCrosshair, showLevel = showLevel, levelValid = state.levelValid, modifier = Modifier.fillMaxSize())
         if (slotA) FocusRing(state.focusTap, Modifier.fillMaxSize())
+        if (slotA) ViewfinderCorners(Modifier.fillMaxSize())
         // Slot B is a TextureView whose live content is rounded IN GL with a transparent clear (alpha-0
         // corners reveal the main preview), so only stroke its border here. Slot A is a SurfaceView on
         // the black stage, so paint the corner slivers with the stage background.
