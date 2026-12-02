@@ -2,13 +2,13 @@
 
 ## Automated (run on every push via `.github/workflows/build.yml`)
 - `:app:assembleDebug` — full Compose + Camera2 + GL + MediaCodec compile, APK artifact.
-- `:app:testDebugUnitTest` — 96 domain tests (crop geometry + center-crop aspect + exact UV cover-fit,
+- `:app:testDebugUnitTest` — 99 domain tests (crop geometry + center-crop aspect + exact UV cover-fit,
   zoom split, format fallbacks, bitrates/storage, white balance, EIS clamp + rate-independent damping,
   manual mapping, filenames, trim, time formatting, orientation + effective aspect rotation).
 
 ## Local sandbox verification (this environment)
 - Domain logic compiled + executed with a JDK (PyPI `jdk4py`) + Kotlin compiler (embedded in the
-  Kotlin Jupyter wheel) against a JUnit-compatible harness: **96/96 pass**.
+  Kotlin Jupyter wheel) against a JUnit-compatible harness: **99/99 pass**.
 - Framework code (`camera/`, `gl/`, `record/`, `data/TakeRepository`) compile-checked against AOSP
   `android.jar` (API 35). Caught + fixed a real API-name bug (`LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION`).
 - Compose UI cannot compile locally (androidx artifacts unreachable); CI is authoritative for it.
@@ -77,6 +77,12 @@ Run on a recent flagship (concurrent + 4K60 capable) AND a mid-range phone (fall
 - [ ] REGRESSION (batch 11, was jittery): hold/move the phone → preview is rock-steady with NO micro-jitter
       (hardware OIS+EIS by default). Settings → "Software gyro EIS" is OFF by default; turning it on adds
       software smoothing. On a lens without hardware EIS the software fallback engages automatically.
+- [ ] REGRESSION (batch 12, was black left strip): the floating 16:9 PiP mini fills its rounded box
+      EDGE-TO-EDGE with live video — no solid black strip on the left (or right/top/bottom), no black
+      corner wedges. Same for the 16:9 Split box and the recorded 16:9 file.
+- [ ] REGRESSION (batch 12, was black under stab): move/tilt the phone and enable horizon lock → no black
+      borders or corners peek into preview or recording at any point; the frame stays slightly
+      zoomed/clamped instead. 9:16 + 16:9 still show true squares (proportions unchanged).
 - [ ] REGRESSION (was jittery): pan the camera slowly → the live preview glides smoothly with no
       frame-to-frame jitter; hand shake is absorbed; intentional pans are followed (not fought).
 - [ ] Zoom to 15x → a crisp YELLOW target rectangle appears centered in the top-right wide-feed mini;

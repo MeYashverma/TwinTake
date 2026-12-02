@@ -233,6 +233,22 @@ Proportions confirmed fixed (batch 9 viewport-clip). Framing tweaks only:
 - **Don't reintroduce**: drawBack/coverUvScale for back outputs; custom gyro warp on by default alongside
   hardware EIS; 9:16 squeezing the wide feed instead of left/right crop.
 
+## Iteration 12 — edge-to-edge 16:9 mini + no black under stab (2026-12-02), CI 46853386252, 99 tests, commit 3fa9d8c
+- User confirmed batch-11 proportions + wider 16:9 = ContentCam parity. Remaining: black LEFT strip on
+  16:9 PiP mini + black borders/corners when stab/horizon moves frame.
+- Root cause: cover-clip viewport overflows ONE axis only; 16:9's horizontal axis exact (0 headroom) so
+  eisDx/roll expose cleared black left/corners; full-width 16:9 also samples sensor optical-black border
+  cols; horizon roll fixed ±15 exceeded 0.20 margin capacity (~11.3°). PiP corner=0.dp so wedges were GL
+  roll, NOT the PreviewFrame rounded mask.
+- Fix drawCoverClip: guardInset=max(eisInset, EisMath.EDGE_GUARD_INSET=0.10) hides sensor borders + keeps
+  warp inside active array; uniform viewport overscan EisMath.coverOverscan(dx,dy,roll,aspect,inset)
+  =(1+2*exposure) on BOTH axes so exact axis headroom >= warp+roll sweep; at rest exposure=0.01 -> ~1.02
+  (wide FOV preserved). Uniform scale keeps 1:1. Encoders same path (WYSIWYG).
+- Fix GyroStabilizer.publish: rollCap=EisMath.rollCapacityDeg(margin)=min(15, maxRotationForMargin(margin));
+  coerce roll to ±rollCap (both horizon + gyro branches).
+- +3 EisMath tests = 99. Don't reintroduce: fixed ±15 roll ignoring margin; cover-clip with 0 headroom on
+  exact axis; sampling FULL width without border guard.
+
 ## Domain Behavior Guardrails
 1. **[2026-12-01] Dual-format crop rule (ContentCam parity)**: portrait = full sensor height,
    width=height×9/16; landscape = full sensor width, height=width×9/16. Neither is a crop of the
