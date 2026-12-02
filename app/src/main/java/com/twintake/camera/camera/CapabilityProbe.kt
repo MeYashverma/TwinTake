@@ -225,6 +225,16 @@ object CapabilityProbe {
         // Prefer a 4:3-ish stream big enough for full-height portrait + full-width landscape.
         val candidates = pool.filter { it.width >= target.first && it.height >= target.second }
         val byFps = candidates.filter { (lens.maxFpsBySize[it] ?: 30) >= fps }
-        return (byFps.ifEmpty { candidates }.ifEmpty { pool }).firstOrNull() ?: Size(1920, 1080)
+        if (byFps.isNotEmpty()) return byFps.first()
+        // Genuine high-FPS: if no 4:3 candidate reaches the target rate, fall back to a 16:9 stream that
+        // does (e.g. 1920x1080@60) rather than silently recording 30fps from a 4:3@30 buffer. The crop
+        // math still derives full-height portrait + full-width landscape from it.
+        if (fps > 30) {
+            val minW = if (need4k) 3840 else 1920
+            val minH = if (need4k) 2160 else 1080
+            val fpsCapable = pool.filter { it.width >= minW && it.height >= minH && (lens.maxFpsBySize[it] ?: 30) >= fps }
+            if (fpsCapable.isNotEmpty()) return fpsCapable.first()
+        }
+        return (candidates.ifEmpty { pool }).firstOrNull() ?: Size(1920, 1080)
     }
 }

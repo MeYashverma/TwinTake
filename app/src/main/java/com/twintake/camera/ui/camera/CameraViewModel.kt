@@ -70,6 +70,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     private var smoothWarpDx = 0f
     private var smoothWarpDy = 0f
     private var smoothWarpRoll = 0f
+    @Volatile private var lastLevelPush = 0L
     private var streamW = 1920
     private var streamH = 1440
     private var started = false
@@ -432,7 +433,12 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     pHandle.target, lHandle?.target, speed,
                     frontBack = resolved.lensMode == LensMode.FRONT_BACK,
                 )
-                rec.onLevel = { level -> _state.update { it.copy(audioLevel = level) } }
+                rec.onLevel = { level ->
+                    // Audio levels arrive at capture rate; throttle the meter to ~10Hz so it doesn't
+                    // recompose the HUD continuously during recording.
+                    val now = System.currentTimeMillis()
+                    if (now - lastLevelPush >= 100) { lastLevelPush = now; _state.update { it.copy(audioLevel = level) } }
+                }
                 rec.onError = { msg -> _state.update { it.copy(cameraError = msg) } }
                 recorder = rec
                 // start() creates the encoders + their input surfaces; only then are they non-null.
@@ -513,8 +519,14 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun startTicker() {
         tickerJob?.cancel()
-        tickerJob = viewModelScope.launch {
+        // Run the 60Hz render-param loop OFF the main thread so heavy per-frame work (crop math, warp,
+        // RenderParams alloc) never competes with Compose during 4K recording. Only throttled, changed
+        // values are pushed to the UI StateFlow below; render.params stays @Volatile at full rate.
+        tickerJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default) {
             var storageTick = 0
+            var lastZoomPushed = -1f
+            var lastLevelPush = 0L
+            var lastElapsed = -1L
             while (true) {
                 // Idle while backgrounded (camera closed) to avoid wasted CPU / heat.
                 if (!appInForeground) { delay(250); continue }
@@ -577,13 +589,28 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     trackerActive = ZoomModel.showPipTracker(displayZoom) && !frontBack,
                     trackerZoomFraction = 1f / displayZoom.coerceAtLeast(1f),
                 )
-                _state.update {
-                    it.copy(
-                        zoom = displayZoom,
-                        showPipTracker = ZoomModel.showPipTracker(displayZoom),
-                        levelRollDeg = warp.levelRollDeg,
-                        elapsedSeconds = recorder?.elapsedSeconds() ?: it.elapsedSeconds,
-                    )
+                // Throttle UI recomposition: push zoom only while it actually changes (zoom animation),
+                // the level at ~12Hz, and elapsed only when the second ticks. At idle this pushes almost
+                // nothing, so the HUD/controls don't recompose at 60Hz (the 4K UI-lag fix).
+                val now = System.currentTimeMillis()
+                val tracker = ZoomModel.showPipTracker(displayZoom)
+                val elapsed = recorder?.elapsedSeconds()
+                val zoomChanged = kotlin.math.abs(displayZoom - lastZoomPushed) > 0.005f
+                val levelDue = now - lastLevelPush >= 80
+                val elapsedChanged = elapsed != null && elapsed != lastElapsed
+                val trackerChanged = tracker != s.showPipTracker
+                if (zoomChanged || levelDue || elapsedChanged || trackerChanged) {
+                    _state.update {
+                        it.copy(
+                            zoom = displayZoom,
+                            showPipTracker = tracker,
+                            levelRollDeg = warp.levelRollDeg,
+                            elapsedSeconds = elapsed ?: it.elapsedSeconds,
+                        )
+                    }
+                    lastZoomPushed = displayZoom
+                    lastLevelPush = now
+                    if (elapsed != null) lastElapsed = elapsed
                 }
                 if (storageTick++ % 60 == 0) {
                     val free = takesRepo.freeBytes()
