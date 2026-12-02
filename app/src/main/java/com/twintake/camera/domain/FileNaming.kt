@@ -37,4 +37,21 @@ object FileNaming {
 
     fun trimmedFileName(original: String): String =
         original.removeSuffix(".mp4") + "_trim.mp4"
+
+    /** Photo filename: TT_<project>_<take>_<P|L>[_yyyyMMdd_HHmmss].<ext> (jpg/heic). Reuses the take base. */
+    fun photoFileName(project: String, takeNumber: Int, portrait: Boolean, timestamp: String?, ext: String): String =
+        takeFileBase(project, takeNumber, portrait, timestamp) + "." + ext
+
+    /** RAW DNG filename: TT_<project>_<take>_RAW[_ts].dng — the full sensor frame (not an aspect crop). */
+    fun rawFileName(project: String, takeNumber: Int, timestamp: String?): String {
+        val p = sanitizeProject(project).replace(' ', '_')
+        val suffix = if (timestamp != null) "_$timestamp" else ""
+        return "TT_${p}_${takeNumber.toString().padStart(3, '0')}_RAW$suffix.dng"
+    }
+
+    /** Sibling name for the preserved un-graded original: insert _orig before the extension. */
+    fun originalFileName(fileName: String): String {
+        val dot = fileName.lastIndexOf('.')
+        return if (dot > 0) fileName.substring(0, dot) + "_orig" + fileName.substring(dot) else fileName + "_orig"
+    }
 }

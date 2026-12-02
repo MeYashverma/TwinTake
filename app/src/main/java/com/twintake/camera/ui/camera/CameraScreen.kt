@@ -58,8 +58,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.twintake.camera.domain.CaptureMode
 import com.twintake.camera.domain.LensMode
 import com.twintake.camera.ui.camera.components.BottomControls
+import com.twintake.camera.ui.camera.components.ModeSelector
+import com.twintake.camera.ui.camera.components.PhotoBottomControls
+import com.twintake.camera.ui.camera.components.PhotoSettingsDrawer
 import com.twintake.camera.ui.camera.components.CountdownOverlay
 import com.twintake.camera.ui.camera.components.FormatDrawer
 import com.twintake.camera.ui.camera.components.ManualDrawer
@@ -141,9 +145,10 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
             )
 
             Column(Modifier.fillMaxSize().displayCutoutPadding().statusBarsPadding().navigationBarsPadding()) {
+                val photoMode = state.mode == CaptureMode.PHOTO
                 TopBar(
                     state = state,
-                    onFormatDrawer = viewModel::toggleFormatDrawer,
+                    onFormatDrawer = { if (photoMode) viewModel.togglePhotoSettings() else viewModel.toggleFormatDrawer() },
                     onFlash = viewModel::toggleTorch,
                     onTeleprompter = viewModel::onTeleprompterButton,
                     onTimelapse = viewModel::toggleTimelapse,
@@ -151,13 +156,24 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
                     onSettings = onSettings,
                     onStyles = viewModel::toggleStyles,
                 )
-                FormatDrawer(
-                    state = state,
-                    onPortrait = viewModel::setPortraitRes,
-                    onLandscape = viewModel::setLandscapeRes,
-                    onFps = viewModel::setFps,
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                )
+                if (photoMode) {
+                    PhotoSettingsDrawer(
+                        state = state,
+                        onResolution = viewModel::setPhotoResolution,
+                        onFormat = viewModel::setPhotoFormat,
+                        onSaveToGallery = { v -> viewModel.setPhotoSaveToGallery(v) },
+                        onKeepOriginal = { v -> viewModel.setPhotoKeepOriginal(v) },
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    )
+                } else {
+                    FormatDrawer(
+                        state = state,
+                        onPortrait = viewModel::setPortraitRes,
+                        onLandscape = viewModel::setLandscapeRes,
+                        onFps = viewModel::setFps,
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    )
+                }
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -172,6 +188,7 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
                     state.thermalBanner?.let { Banner(it, color = WarnAmber) }
                     state.formatNotes.forEach { Banner(it, color = WarnAmber, onDismiss = viewModel::dismissFormatNotes) }
                     state.cameraError?.let { Banner(it, color = RecordRed, onDismiss = viewModel::dismissError) }
+                    state.photo.photoError?.let { Banner(it, color = RecordRed, onDismiss = viewModel::dismissPhotoError) }
                 }
 
                 // Transparent center spacer: measures the stage and hosts the AE/AF badge.
@@ -181,18 +198,41 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
                     if (state.aeAfLock) AeAfLockBadge(Modifier.align(Alignment.TopCenter).padding(top = 8.dp))
                 }
 
-                ManualDrawer(state = state, onChange = viewModel::updateManual, onReset = viewModel::resetManual, modifier = Modifier.padding(horizontal = 12.dp))
-                ZoomBar(state = state, onZoom = viewModel::setZoomTarget, onPreset = viewModel::zoomPreset, modifier = Modifier.padding(horizontal = 16.dp))
-                BottomControls(
+                ManualDrawer(
                     state = state,
-                    onShutter = viewModel::onShutter,
-                    onPauseResume = viewModel::onPauseResume,
-                    onManual = viewModel::toggleManualDrawer,
-                    onLastReview = viewModel::openLastReview,
-                    onLensMode = viewModel::setLensMode,
-                    onToggleLayout = viewModel::toggleLayout,
-                    onCycleAspect = viewModel::cycleFrontBackAspect,
+                    onChange = if (photoMode) viewModel::updatePhotoManual else viewModel::updateManual,
+                    onReset = if (photoMode) viewModel::resetPhotoManual else viewModel::resetManual,
+                    manualOverride = if (photoMode) state.photo.settings.manual else null,
+                    modifier = Modifier.padding(horizontal = 12.dp),
                 )
+                ZoomBar(state = state, onZoom = viewModel::setZoomTarget, onPreset = viewModel::zoomPreset, modifier = Modifier.padding(horizontal = 16.dp))
+                if (photoMode) {
+                    PhotoBottomControls(
+                        state = state,
+                        onShutter = viewModel::onShutter,
+                        onManual = viewModel::toggleManualDrawer,
+                        onLastPhoto = viewModel::openLastPhoto,
+                        onAspect = viewModel::setPhotoAspects,
+                        onFlash = viewModel::cyclePhotoFlash,
+                        onTimer = viewModel::cyclePhotoTimer,
+                        onGrid = viewModel::togglePhotoGrid,
+                        onSettings = viewModel::togglePhotoSettings,
+                    )
+                } else {
+                    BottomControls(
+                        state = state,
+                        onShutter = viewModel::onShutter,
+                        onPauseResume = viewModel::onPauseResume,
+                        onManual = viewModel::toggleManualDrawer,
+                        onLastReview = viewModel::openLastReview,
+                        onLensMode = viewModel::setLensMode,
+                        onToggleLayout = viewModel::toggleLayout,
+                        onCycleAspect = viewModel::cycleFrontBackAspect,
+                    )
+                }
+                Box(Modifier.fillMaxWidth().padding(bottom = 8.dp), contentAlignment = Alignment.Center) {
+                    ModeSelector(mode = state.mode, enabled = !state.isRecording && !state.photo.capturing, onSelect = viewModel::setMode)
+                }
             }
 
             if (state.teleprompterOn) {
@@ -206,11 +246,17 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
 
             // Photographic Styles tuner (Iteration 17): liquid-glass sheet over the lower viewfinder.
             if (state.stylesOpen) {
+                val photoMode = state.mode == CaptureMode.PHOTO
+                val ps = state.photo.settings
                 StylesSheet(
-                    presetId = state.stylePresetId, padX = state.stylePadX, padY = state.stylePadY,
-                    undertone = state.styleUndertone,
-                    onPreset = viewModel::setStylePreset, onPad = viewModel::setStylePad,
-                    onUndertone = viewModel::setStyleUndertone, onClose = viewModel::toggleStyles,
+                    presetId = if (photoMode) ps.stylePresetId else state.stylePresetId,
+                    padX = if (photoMode) ps.stylePadX else state.stylePadX,
+                    padY = if (photoMode) ps.stylePadY else state.stylePadY,
+                    undertone = if (photoMode) ps.styleUndertone else state.styleUndertone,
+                    onPreset = if (photoMode) viewModel::setPhotoStylePreset else viewModel::setStylePreset,
+                    onPad = if (photoMode) viewModel::setPhotoStylePad else viewModel::setStylePad,
+                    onUndertone = if (photoMode) viewModel::setPhotoStyleUndertone else viewModel::setStyleUndertone,
+                    onClose = viewModel::toggleStyles,
                     modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
                         .padding(start = 16.dp, end = 16.dp, bottom = 118.dp),
                 )
@@ -275,7 +321,7 @@ private fun PreviewStage(
     PreviewSurface(
         geo = geoA, slotA = true, viewModel = viewModel, state = state,
         mediaOverlay = false, corner = if (pip) 0.dp else 18.dp,
-        rollDeg = state.levelRollDeg, showGrid = state.settings.overlayGrid,
+        rollDeg = state.levelRollDeg, showGrid = if (state.mode == CaptureMode.PHOTO) state.photo.settings.grid else state.settings.overlayGrid,
         showCrosshair = state.settings.overlayCrosshair, showLevel = state.settings.overlayLevel,
         gestures = true,
     )

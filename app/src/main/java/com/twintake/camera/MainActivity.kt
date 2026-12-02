@@ -38,7 +38,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.twintake.camera.ui.camera.CameraScreen
 import com.twintake.camera.ui.camera.CameraViewModel
+import com.twintake.camera.ui.camera.PhotoReviewPayload
 import com.twintake.camera.ui.camera.ReviewPayload
+import com.twintake.camera.ui.photo.PhotoReviewScreen
+import com.twintake.camera.ui.photo.PhotoReviewViewModel
 import com.twintake.camera.ui.review.ReviewScreen
 import com.twintake.camera.ui.review.ReviewViewModel
 import com.twintake.camera.ui.settings.SettingsScreen
@@ -65,6 +68,7 @@ private sealed interface Screen {
     data object Camera : Screen
     data object Settings : Screen
     data class Review(val payload: ReviewPayload) : Screen
+    data class PhotoReview(val payload: PhotoReviewPayload) : Screen
 }
 
 @Composable
@@ -73,6 +77,7 @@ private fun TwinTakeRoot() {
     val cameraViewModel: CameraViewModel = viewModel()
     val settingsViewModel: SettingsViewModel = viewModel()
     val reviewViewModel: ReviewViewModel = viewModel()
+    val photoReviewViewModel: PhotoReviewViewModel = viewModel()
 
     // If the previous run crashed, show its saved stack trace with a Copy button (on-device debugging).
     var crashTrace by remember { mutableStateOf<String?>(null) }
@@ -116,6 +121,13 @@ private fun TwinTakeRoot() {
             cameraViewModel.consumeReview()
         }
     }
+    androidx.compose.runtime.LaunchedEffect(cameraState.photo.reviewPayload) {
+        val payload = cameraState.photo.reviewPayload
+        if (payload != null) {
+            screen = Screen.PhotoReview(payload)
+            cameraViewModel.consumePhotoReview()
+        }
+    }
 
     BackHandler(enabled = screen != Screen.Camera) { screen = Screen.Camera }
 
@@ -130,6 +142,7 @@ private fun TwinTakeRoot() {
             }
             is Screen.Settings -> SettingsScreen(settingsViewModel, onBack = { screen = Screen.Camera })
             is Screen.Review -> ReviewScreen(reviewViewModel, s.payload, onDone = { screen = Screen.Camera })
+            is Screen.PhotoReview -> PhotoReviewScreen(photoReviewViewModel, s.payload, onDone = { screen = Screen.Camera })
         }
     }
 }

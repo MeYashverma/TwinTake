@@ -1,12 +1,17 @@
 package com.twintake.camera.ui.camera
 
 import com.twintake.camera.data.AppSettings
+import com.twintake.camera.domain.CaptureMode
 import com.twintake.camera.domain.FormatCapabilities
 import com.twintake.camera.domain.FormatRequest
 import com.twintake.camera.domain.LensMode
 import com.twintake.camera.domain.ManualState
+import com.twintake.camera.domain.PhotoResolution
+import com.twintake.camera.domain.PhotoSettings
+import com.twintake.camera.domain.PhotoSize
 import com.twintake.camera.domain.ResolvedFormats
 import com.twintake.camera.domain.ZoomRange
+import com.twintake.camera.photo.PhotoFileRef
 import com.twintake.camera.record.AudioLevel
 import com.twintake.camera.record.RecorderState
 
@@ -21,8 +26,34 @@ data class FocusTap(val x: Float, val y: Float, val atMs: Long)
 
 data class ReviewPayload(val portrait: MediaRef, val landscape: MediaRef?, val project: String, val frontBack: Boolean = false)
 
+/** One photo take: the P+L crops of a single frame (either may be null when disabled), plus optional RAW. */
+data class PhotoReviewPayload(
+    val portrait: PhotoFileRef?,
+    val landscape: PhotoFileRef?,
+    val raw: PhotoFileRef?,
+    val project: String,
+    val takeNumber: Int,
+)
+
+/** PHOTO-mode UI sub-state. Kept separate from the video fields so the two modes never cross-reset. */
+data class PhotoUiState(
+    val settings: PhotoSettings = PhotoSettings(),
+    val capturing: Boolean = false,
+    val saving: Boolean = false,
+    val photoError: String? = null,
+    val photoNotes: List<String> = emptyList(),
+    val resolutionChoices: List<Pair<PhotoResolution, PhotoSize>> = emptyList(),
+    val disabledOptions: Map<String, String> = emptyMap(),
+    val settingsOpen: Boolean = false,
+    val lastPhoto: PhotoReviewPayload? = null,
+    val reviewPayload: PhotoReviewPayload? = null,
+)
+
 data class CameraUiState(
     val settings: AppSettings = AppSettings(),
+    /** PHOTO or VIDEO. Persisted (photo prefs lastMode); the shutter and controls branch on this. */
+    val mode: CaptureMode = CaptureMode.VIDEO,
+    val photo: PhotoUiState = PhotoUiState(),
     val capsReady: Boolean = false,
     val hasPermission: Boolean = false,
     val cameraError: String? = null,

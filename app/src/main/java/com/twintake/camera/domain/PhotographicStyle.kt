@@ -38,6 +38,67 @@ data class StyleGrade(
         contrast + o.contrast, brightness + o.brightness,
     ).clamped()
 
+    /**
+     * Apply this grade to one 0..1 RGB sample, EXACTLY mirroring the GL fragment shader in
+     * gl/Shaders.kt (warmth/tint → saturation → contrast/brightness), so the saved photo matches the
+     * preview (WYSIWYG). Neutral is a no-op. Used by the CPU photo processor; unit-tested for parity.
+     */
+    fun applyRgb(r: Float, g: Float, b: Float): Triple<Float, Float, Float> {
+        if (isNeutral) return Triple(r, g, b)
+        var rr = r; var gg = g; var bb = b
+        rr *= 1f + warmth * 0.18f
+        bb *= 1f - warmth * 0.18f
+        gg *= 1f + tint * 0.12f
+        rr *= 1f - tint * 0.06f
+        bb *= 1f - tint * 0.06f
+        val luma = 0.299f * rr + 0.587f * gg + 0.114f * bb
+        val sat = (1f + saturation).coerceIn(0f, 2f)
+        rr = luma + (rr - luma) * sat
+        gg = luma + (gg - luma) * sat
+        bb = luma + (bb - luma) * sat
+        val cf = 1f + contrast * 0.5f
+        val bf = brightness * 0.25f
+        rr = ((rr - 0.5f) * cf + 0.5f + bf).coerceIn(0f, 1f)
+        gg = ((gg - 0.5f) * cf + 0.5f + bf).coerceIn(0f, 1f)
+        bb = ((bb - 0.5f) * cf + 0.5f + bf).coerceIn(0f, 1f)
+        return Triple(rr, gg, bb)
+    }
+
+    /**
+     * In-place ARGB_8888 pixel grade, allocation-free (no per-pixel boxing), identical math to
+     * [applyRgb]. Used by the photo processor on a cropped bitmap's pixel array. Neutral is a no-op.
+     */
+    fun applyToPixels(pixels: IntArray) {
+        if (isNeutral) return
+        val wr = 1f + warmth * 0.18f
+        val wb = 1f - warmth * 0.18f
+        val tg = 1f + tint * 0.12f
+        val trb = 1f - tint * 0.06f
+        val sat = (1f + saturation).coerceIn(0f, 2f)
+        val cf = 1f + contrast * 0.5f
+        val bf = brightness * 0.25f
+        for (i in pixels.indices) {
+            val c = pixels[i]
+            val a = (c ushr 24) and 0xFF
+            var r = ((c ushr 16) and 0xFF) / 255f
+            var g = ((c ushr 8) and 0xFF) / 255f
+            var b = (c and 0xFF) / 255f
+            r *= wr; b *= wb
+            g *= tg; r *= trb; b *= trb
+            val luma = 0.299f * r + 0.587f * g + 0.114f * b
+            r = luma + (r - luma) * sat
+            g = luma + (g - luma) * sat
+            b = luma + (b - luma) * sat
+            r = ((r - 0.5f) * cf + 0.5f + bf).coerceIn(0f, 1f)
+            g = ((g - 0.5f) * cf + 0.5f + bf).coerceIn(0f, 1f)
+            b = ((b - 0.5f) * cf + 0.5f + bf).coerceIn(0f, 1f)
+            val ri = (r * 255f + 0.5f).toInt().coerceIn(0, 255)
+            val gi = (g * 255f + 0.5f).toInt().coerceIn(0, 255)
+            val bi = (b * 255f + 0.5f).toInt().coerceIn(0, 255)
+            pixels[i] = (a shl 24) or (ri shl 16) or (gi shl 8) or bi
+        }
+    }
+
     companion object {
         val NEUTRAL = StyleGrade()
     }

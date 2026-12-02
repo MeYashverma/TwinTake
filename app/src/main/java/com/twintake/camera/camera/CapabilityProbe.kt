@@ -40,6 +40,7 @@ data class LensCapabilities(
     val videoSizes: List<Size>,         // PRIVATE output sizes, largest first
     val maxFpsBySize: Map<Size, Int>,
     val aeFpsRanges: List<Pair<Int, Int>> = emptyList(),   // CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES
+    val photo: com.twintake.camera.domain.PhotoCapabilities = com.twintake.camera.domain.PhotoCapabilities(),
 ) {
     /** Manual focus (LENS_FOCUS_DISTANCE) is only offered when the lens reports a non-zero minimum. */
     val hasManualFocus: Boolean get() = minFocusDistance > 0f
@@ -173,6 +174,27 @@ object CapabilityProbe {
             aeCompStep = step?.toFloat() ?: (1f / 3f),
             aeCompRange = (aeRange?.lower ?: -6)..(aeRange?.upper ?: 6),
             videoSizes = sizes, maxFpsBySize = fpsBySize, aeFpsRanges = aeFpsRanges,
+            photo = probePhoto(map, caps, flash, runCatching { ch.get(CameraCharacteristics.CONTROL_AVAILABLE_SCENE_MODES) }.getOrNull() ?: IntArray(0)),
+        )
+    }
+
+    /** Probe still-image output formats + scene modes so PHOTO mode only offers what the lens delivers. */
+    private fun probePhoto(map: StreamConfigurationMap?, caps: IntArray, hasFlash: Boolean, sceneModes: IntArray): com.twintake.camera.domain.PhotoCapabilities {
+        fun sizes(fmt: Int): List<com.twintake.camera.domain.PhotoSize> = runCatching {
+            map?.getOutputSizes(fmt)?.map { com.twintake.camera.domain.PhotoSize(it.width, it.height) }
+                ?.sortedByDescending { it.width.toLong() * it.height } ?: emptyList()
+        }.getOrDefault(emptyList())
+
+        val jpeg = sizes(ImageFormat.JPEG)
+        val hasRaw = caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW)
+        val raw = if (hasRaw) sizes(ImageFormat.RAW_SENSOR) else emptyList()
+        val heic = sizes(ImageFormat.HEIC)
+        val jpegR = if (Build.VERSION.SDK_INT >= 34) sizes(ImageFormat.JPEG_R) else emptyList()
+        return com.twintake.camera.domain.PhotoCapabilities(
+            jpegSizes = jpeg, rawSizes = raw, heicSizes = heic, jpegRSizes = jpegR,
+            hasRaw = hasRaw, hasFlash = hasFlash,
+            supportsNightScene = sceneModes.contains(CameraCharacteristics.CONTROL_SCENE_MODE_NIGHT),
+            supportsHdrScene = sceneModes.contains(CameraCharacteristics.CONTROL_SCENE_MODE_HDR),
         )
     }
 

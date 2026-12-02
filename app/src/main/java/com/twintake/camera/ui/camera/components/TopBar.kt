@@ -42,44 +42,54 @@ fun TopBar(
     modifier: Modifier = Modifier,
 ) {
     val res = state.resolved
+    val photoMode = state.mode == com.twintake.camera.domain.CaptureMode.PHOTO
+    val ps = state.photo.settings
+    val styleActive = if (photoMode) ps.stylePresetId != "standard" else state.stylePresetId != "standard"
     Row(
         modifier = modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        // Compact icon/badge status (Iteration 18/19): small resolution + fps badges instead of one wide
-        // pill, freeing horizontal space so every action icon (incl. Settings) stays visible.
+        // Compact status badges. PHOTO shows resolution tier + format; VIDEO shows resolution + fps.
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier.clickable(onClick = onFormatDrawer),
         ) {
-            StatusBadge(text = res.portrait.label, accent = true)
-            StatusBadge(text = "${res.fps}", suffix = "fps")
+            if (photoMode) {
+                StatusBadge(text = ps.resolution.label, accent = true)
+                StatusBadge(text = ps.format.label)
+            } else {
+                StatusBadge(text = res.portrait.label, accent = true)
+                StatusBadge(text = "${res.fps}", suffix = "fps")
+            }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            HudIconButton(
-                icon = if (state.torchOn) Icons.Filled.FlashOn else Icons.Filled.FlashOff,
-                label = if (state.torchOn) "Flash on" else "Flash off",
-                onClick = onFlash, active = state.torchOn, tint = if (state.torchOn) WarnAmber else com.twintake.camera.ui.theme.Muted,
-                enabled = !state.facingFront,
-            )
-            HudIconButton(
-                icon = if (state.teleprompterOn) Icons.Filled.Article else Icons.Outlined.Article,
-                label = "Teleprompter", onClick = onTeleprompter, active = state.teleprompterOn,
-            )
-            HudIconButton(
-                icon = if (state.timelapseMode) Icons.Filled.Timelapse else Icons.Outlined.Timelapse,
-                label = "Timelapse", onClick = onTimelapse, active = state.timelapseMode, tint = if (state.timelapseMode) WarnAmber else com.twintake.camera.ui.theme.Muted,
-            )
+            // Flash/teleprompter/timelapse are video controls; PHOTO flash lives in the bottom quick row.
+            if (!photoMode) {
+                HudIconButton(
+                    icon = if (state.torchOn) Icons.Filled.FlashOn else Icons.Filled.FlashOff,
+                    label = if (state.torchOn) "Flash on" else "Flash off",
+                    onClick = onFlash, active = state.torchOn, tint = if (state.torchOn) WarnAmber else com.twintake.camera.ui.theme.Muted,
+                    enabled = !state.facingFront,
+                )
+                HudIconButton(
+                    icon = if (state.teleprompterOn) Icons.Filled.Article else Icons.Outlined.Article,
+                    label = "Teleprompter", onClick = onTeleprompter, active = state.teleprompterOn,
+                )
+                HudIconButton(
+                    icon = if (state.timelapseMode) Icons.Filled.Timelapse else Icons.Outlined.Timelapse,
+                    label = "Timelapse", onClick = onTimelapse, active = state.timelapseMode, tint = if (state.timelapseMode) WarnAmber else com.twintake.camera.ui.theme.Muted,
+                )
+            }
             HudIconButton(
                 icon = Icons.Filled.Cameraswitch, label = "Flip camera", onClick = onFlip,
-                enabled = state.lensMode != LensMode.FRONT_BACK && !state.isRecording,
+                enabled = state.lensMode != LensMode.FRONT_BACK && !state.isRecording && !state.photo.capturing,
             )
             HudIconButton(
                 icon = Icons.Filled.Palette, label = "Photographic Styles", onClick = onStyles,
-                active = state.stylesOpen || state.stylePresetId != "standard",
-                tint = if (state.stylePresetId != "standard") WarnAmber else com.twintake.camera.ui.theme.Muted,
+                active = state.stylesOpen || styleActive,
+                tint = if (styleActive) WarnAmber else com.twintake.camera.ui.theme.Muted,
             )
             HudIconButton(icon = Icons.Filled.Settings, label = "Settings", onClick = onSettings)
         }
