@@ -22,7 +22,7 @@ class CameraUiStateTest {
             mode = CaptureMode.PHOTO,
             lensMode = LensMode.FRONT_BACK,   // leftover video config must NOT leak into photo
             facingFront = true,
-            photo = PhotoUi(settings = PhotoSettings(photoFacingFront = false)),
+            photo = PhotoUiState(settings = PhotoSettings(photoFacingFront = false)),
         )
         assertFalse("photo shows the photo-selected rear camera", s.activeFacingFront)
         assertFalse("photo is never Front/Back", s.activeFrontBack)
@@ -33,7 +33,7 @@ class CameraUiStateTest {
         val s = CameraUiState(
             mode = CaptureMode.PHOTO,
             facingFront = false,              // video rear
-            photo = PhotoUi(settings = PhotoSettings(photoFacingFront = true)),
+            photo = PhotoUiState(settings = PhotoSettings(photoFacingFront = true)),
         )
         assertTrue(s.activeFacingFront)
         assertFalse(s.activeFrontBack)
@@ -45,7 +45,7 @@ class CameraUiStateTest {
             mode = CaptureMode.VIDEO,
             lensMode = LensMode.FRONT_BACK,
             facingFront = true,
-            photo = PhotoUi(settings = PhotoSettings(photoFacingFront = false)),
+            photo = PhotoUiState(settings = PhotoSettings(photoFacingFront = false)),
         )
         assertTrue(s.activeFrontBack)
         assertTrue(s.activeFacingFront)
@@ -55,7 +55,7 @@ class CameraUiStateTest {
     fun videoSingleUsesVideoFacing() {
         val s = CameraUiState(
             mode = CaptureMode.VIDEO, lensMode = LensMode.SINGLE, facingFront = false,
-            photo = PhotoUi(settings = PhotoSettings(photoFacingFront = true)),
+            photo = PhotoUiState(settings = PhotoSettings(photoFacingFront = true)),
         )
         assertFalse(s.activeFacingFront)
         assertFalse(s.activeFrontBack)
@@ -65,7 +65,7 @@ class CameraUiStateTest {
     fun modeSwitchBackAndForthRestoresEachConfig() {
         val videoFB = CameraUiState(
             mode = CaptureMode.VIDEO, lensMode = LensMode.FRONT_BACK, facingFront = true,
-            photo = PhotoUi(settings = PhotoSettings(photoFacingFront = false)),
+            photo = PhotoUiState(settings = PhotoSettings(photoFacingFront = false)),
         )
         assertTrue(videoFB.activeFrontBack)
         val toPhoto = videoFB.copy(mode = CaptureMode.PHOTO)
@@ -93,7 +93,7 @@ class CameraUiStateTest {
     fun pipToggleDoesNotChangeCameraSelection() {
         val s = CameraUiState(
             mode = CaptureMode.PHOTO,
-            photo = PhotoUi(settings = PhotoSettings(photoFacingFront = true)),
+            photo = PhotoUiState(settings = PhotoSettings(photoFacingFront = true)),
             layout = PreviewLayout.PIP,
         )
         val toggled = s.copy(layout = s.layout.toggled())
