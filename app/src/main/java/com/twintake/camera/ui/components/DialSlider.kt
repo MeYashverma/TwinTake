@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -40,6 +42,12 @@ fun DialSlider(
 ) {
     val tickColor = Muted.copy(alpha = if (enabled) 0.6f else 0.25f)
     val needle = if (enabled) accent else Muted.copy(alpha = 0.4f)
+    // The drag callback must read the LATEST progress, not the value captured when the gesture
+    // detector started. pointerInput is keyed only on `enabled`, so a plain `progress` closure goes
+    // stale and every drag delta is added to a frozen base -> the dial never tracks the finger
+    // (the "manual controls unresponsive" bug). rememberUpdatedState keeps the closure current.
+    val latestProgress by rememberUpdatedState(progress)
+    val latestOnProgress by rememberUpdatedState(onProgress)
     Column(
         modifier = modifier
             .semantics { contentDescription = "$label $valueLabel" }
@@ -48,7 +56,7 @@ fun DialSlider(
                 detectHorizontalDragGestures { change, dragAmount ->
                     change.consume()
                     val delta = dragAmount / size.width.toFloat()
-                    onProgress((progress + delta).coerceIn(0f, 1f))
+                    latestOnProgress((latestProgress + delta).coerceIn(0f, 1f))
                 }
             },
     ) {

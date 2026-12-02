@@ -27,6 +27,8 @@ data class LensCapabilities(
     val hasPreviewStabilization: Boolean,   // CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION (API 33+)
     val hasManualSensor: Boolean,
     val hasManualPostProcessing: Boolean,
+    /** LENS_INFO_MINIMUM_FOCUS_DISTANCE in diopters; 0 = fixed-focus (no manual focus). */
+    val minFocusDistance: Float,
     val isoRange: IntRange,
     val exposureRangeNs: LongRange,
     val aeCompStep: Float,
@@ -35,6 +37,8 @@ data class LensCapabilities(
     val maxFpsBySize: Map<Size, Int>,
     val aeFpsRanges: List<Pair<Int, Int>> = emptyList(),   // CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES
 ) {
+    /** Manual focus (LENS_FOCUS_DISTANCE) is only offered when the lens reports a non-zero minimum. */
+    val hasManualFocus: Boolean get() = minFocusDistance > 0f
     /**
      * Pick the AE target FPS range that best LOCKS the requested frame rate so auto-exposure can't
      * silently drop FPS mid-recording. Prefer an exact [target, target]; otherwise the range whose
@@ -133,6 +137,7 @@ object CapabilityProbe {
             eisModes.contains(CameraCharacteristics.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION)
         val flash = ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
 
+        val minFocus = ch.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
         val iso = ch.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
         val exp = ch.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
         val step = ch.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)
@@ -151,6 +156,7 @@ object CapabilityProbe {
             zoomMin = zoomMin, zoomMax = zoomMax, hasZoomRatio = hasZoomRatio,
             hasFlash = flash, hasOis = ois, hasVideoEis = eis, hasPreviewStabilization = previewStab,
             hasManualSensor = manualSensor, hasManualPostProcessing = manualPost,
+            minFocusDistance = minFocus,
             isoRange = (iso?.lower ?: 100)..(iso?.upper ?: 3200),
             exposureRangeNs = (exp?.lower ?: 1_000L)..(exp?.upper ?: 1_000_000_000L),
             aeCompStep = step?.toFloat() ?: (1f / 3f),

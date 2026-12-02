@@ -15,6 +15,8 @@ data class ManualState(
     val iso: Int? = null,
     val shutterNs: Long? = null,
     val blur: Float = 0f,          // 0..1 cinematic lens-blur strength
+    val focusMf: Boolean = false,  // false = autofocus, true = manual focus distance
+    val focusProgress: Float = 1f, // 0 = nearest, 1 = infinity (only used when focusMf)
 ) {
     val isManualExposure: Boolean get() = iso != null || shutterNs != null
     val isManualWb: Boolean get() = !WhiteBalance.isNeutral(tempK, tint)
@@ -71,4 +73,23 @@ object ManualMapping {
 
     private fun trim(v: Float): String =
         if (v == v.toInt().toFloat()) v.toInt().toString() else String.format("%.1f", v)
+}
+
+/**
+ * Manual-focus mapping. LENS_FOCUS_DISTANCE is in diopters: 0 = infinity (far), and the lens's
+ * LENS_INFO_MINIMUM_FOCUS_DISTANCE = the closest it can focus (near). We expose a 0..1 progress where
+ * 0 = near and 1 = far, mapped linearly in diopter space so the dial feels even across the focus range.
+ * Never offered when minFocusDistance == 0 (fixed-focus lens).
+ */
+object FocusMapping {
+    fun diopters(progress: Float, minFocusDistance: Float): Float {
+        if (minFocusDistance <= 0f) return 0f
+        return ((1f - progress.coerceIn(0f, 1f)) * minFocusDistance).coerceIn(0f, minFocusDistance)
+    }
+
+    fun label(progress: Float): String = when {
+        progress >= 0.98f -> "∞"
+        progress <= 0.02f -> "Near"
+        else -> "${(progress * 100).roundToInt()}%"
+    }
 }

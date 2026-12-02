@@ -22,6 +22,7 @@ import android.os.HandlerThread
 import android.util.Range
 import android.util.Size
 import android.view.Surface
+import com.twintake.camera.domain.FocusMapping
 import com.twintake.camera.domain.LensMode
 import com.twintake.camera.domain.ManualMapping
 import com.twintake.camera.domain.ManualState
@@ -66,6 +67,7 @@ class CameraEngine(
     private var opened = false
     private val lock = Any()
     @Volatile private var isClosing = false
+    @Volatile private var manualPending = false
     // Set when the device drops (disconnect/error) so the ViewModel re-opens on next resume.
     @Volatile var needsReopen = false
         private set
@@ -109,7 +111,11 @@ class CameraEngine(
                         openDevice(caps.back!!.id, isFront = false)
                         openDevice(caps.front!!.id, isFront = true)
                     } else {
-                        openDevice(primary.id, isFront = facingFront)
+                        // Single-lens (front OR back): the PRIMARY camera always feeds the main GL texture
+                        // (backSurface/backTex) and the back session. Routing a single front camera through
+                        // isFront=true left frontSurface null -> no session -> frozen preview (the "mirror/
+                        // flip freezes" bug). Mirroring/rotation for front is handled in the render params.
+                        openDevice(primary.id, isFront = false)
                     }
                 } catch (e: Exception) {
                     // GL init failure / camera access error must never crash the camera thread.
@@ -292,6 +298,16 @@ class CameraEngine(
             builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, steps)
         }
         builder.set(CaptureRequest.CONTROL_AE_LOCK, aeAfLock)
+
+        // Focus: manual focus distance (diopters) when the lens supports it and the user opted in;
+        // otherwise continuous-video AF. Switching AF<->MF only rebuilds the repeating request — it
+        // never restarts the session, so the preview never freezes.
+        if (manual.focusMf && l.hasManualFocus) {
+            builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+            builder.set(CaptureRequest.LENS_FOCUS_DISTANCE, FocusMapping.diopters(manual.focusProgress, l.minFocusDistance))
+        } else if (!aeAfLock) {
+            builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+        }
     }
 
     private fun applyTorch(builder: CaptureRequest.Builder, l: LensCapabilities) {
@@ -343,7 +359,15 @@ class CameraEngine(
 
     fun setManual(state: ManualState) {
         manual = state
-        handler.post { lens?.let { l -> backBuilder?.let { applyManual(it, l); repeat(false) } } }
+        // Coalesce rapid slider updates: while one apply is queued, later calls just refresh `manual`
+        // and the queued apply picks up the latest value. Avoids flooding setRepeatingRequest (which
+        // can destabilize the preview) during a drag, while still applying the final value promptly.
+        if (manualPending) return
+        manualPending = true
+        handler.post {
+            manualPending = false
+            lens?.let { l -> backBuilder?.let { applyManual(it, l); repeat(false) } }
+        }
     }
 
     fun setTorch(on: Boolean) {

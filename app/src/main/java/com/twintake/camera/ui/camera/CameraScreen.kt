@@ -57,6 +57,7 @@ import com.twintake.camera.ui.camera.components.BottomControls
 import com.twintake.camera.ui.camera.components.CountdownOverlay
 import com.twintake.camera.ui.camera.components.FormatDrawer
 import com.twintake.camera.ui.camera.components.ManualDrawer
+import com.twintake.camera.ui.camera.components.FocusRing
 import com.twintake.camera.ui.camera.components.PreviewFrame
 import com.twintake.camera.ui.camera.components.PreviewGuides
 import com.twintake.camera.ui.camera.components.ProjectSheet
@@ -276,6 +277,7 @@ private fun PreviewSurface(
     ) {
         PreviewSurfaceView(slotA, viewModel, Modifier.fillMaxSize(), mediaOverlay)
         PreviewGuides(rollDeg = rollDeg, showGrid = showGrid, showCrosshair = showCrosshair, showLevel = showLevel, modifier = Modifier.fillMaxSize())
+        if (slotA) FocusRing(state.focusTap, Modifier.fillMaxSize())
         PreviewFrame(recording = state.isRecording, corner = corner, modifier = Modifier.fillMaxSize())
         if (gestures) {
             Box(

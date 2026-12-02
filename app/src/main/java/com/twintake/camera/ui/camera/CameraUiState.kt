@@ -16,6 +16,9 @@ enum class PreviewLayout { PIP, SPLIT }
 /** A playable reference to a recorded file (MediaStore uri or app-private path). */
 data class MediaRef(val uri: String?, val path: String?)
 
+/** A tap-to-focus point (normalized panel coords) + wall-clock time, for the transient focus ring. */
+data class FocusTap(val x: Float, val y: Float, val atMs: Long)
+
 data class ReviewPayload(val portrait: MediaRef, val landscape: MediaRef?, val project: String, val frontBack: Boolean = false)
 
 data class CameraUiState(
@@ -38,6 +41,7 @@ data class CameraUiState(
     val manual: ManualState = ManualState(),
     val manualSensorSupported: Boolean = true,
     val manualWbSupported: Boolean = true,
+    val manualFocusSupported: Boolean = false,
     val isoMin: Int = 100,
     val isoMax: Int = 3200,
     val shutterMinNs: Long = 1_000L,
@@ -50,6 +54,7 @@ data class CameraUiState(
     val teleprompterOn: Boolean = false,
     val torchOn: Boolean = false,
     val aeAfLock: Boolean = false,
+    val focusTap: FocusTap? = null,
     val project: String = "My Project",
     val projects: List<String> = listOf("My Project"),
     val storageLabel: String = "",

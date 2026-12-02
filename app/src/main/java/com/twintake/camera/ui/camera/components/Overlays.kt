@@ -2,7 +2,11 @@ package com.twintake.camera.ui.camera.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -22,9 +26,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.twintake.camera.domain.EisMath
+import com.twintake.camera.ui.camera.FocusTap
 import com.twintake.camera.ui.theme.CameraBlack
 import com.twintake.camera.ui.theme.LevelGreen
 import com.twintake.camera.ui.theme.RecordRed
+import com.twintake.camera.ui.theme.WarnAmber
+import kotlinx.coroutines.delay
 
 /**
  * Single Lens full-screen viewfinder guides. The GL preview shows the whole upright sensor fitted
@@ -177,5 +184,30 @@ fun PreviewFrame(
             cornerRadius = CornerRadius(r, r),
             style = Stroke(width = if (recording) 3f else 1.5f),
         )
+    }
+}
+
+/**
+ * Transient tap-to-focus ring on the main viewfinder. Shows a high-contrast amber square + center dot
+ * at the tapped point for ~700ms, then hides. Compose-only; never recorded. Gives immediate visual
+ * confirmation that a focus/metering tap was registered (the AF trigger itself runs in CameraEngine).
+ */
+@Composable
+fun FocusRing(tap: FocusTap?, modifier: Modifier = Modifier) {
+    if (tap == null) return
+    var visible by remember(tap) { mutableStateOf(true) }
+    LaunchedEffect(tap) { delay(700); visible = false }
+    if (!visible) return
+    Canvas(modifier = modifier) {
+        val cx = tap.x * size.width
+        val cy = tap.y * size.height
+        val r = 30.dp.toPx()
+        drawRect(
+            color = WarnAmber,
+            topLeft = Offset(cx - r, cy - r),
+            size = Size(r * 2, r * 2),
+            style = Stroke(width = 2.5.dp.toPx()),
+        )
+        drawCircle(color = WarnAmber, radius = 3.dp.toPx(), center = Offset(cx, cy))
     }
 }

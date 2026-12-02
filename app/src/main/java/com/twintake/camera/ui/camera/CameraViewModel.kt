@@ -115,6 +115,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 zoomPresets = ZoomModel.presetsFor(range),
                 manualSensorSupported = back?.hasManualSensor ?: false,
                 manualWbSupported = back?.hasManualPostProcessing ?: false,
+                manualFocusSupported = back?.hasManualFocus ?: false,
                 isoMin = back?.isoRange?.first ?: 100,
                 isoMax = back?.isoRange?.last ?: 3200,
                 shutterMinNs = back?.exposureRangeNs?.first ?: 1_000L,
@@ -329,6 +330,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
      * undoing the output rotation and the panel's crop, then focus/meter there.
      */
     fun tapFocusPreview(nx: Float, ny: Float, portrait: Boolean) {
+        _state.update { it.copy(focusTap = FocusTap(nx, ny, System.currentTimeMillis())) }
         val s = _state.value
         val crop = if (portrait) CropGeometry.portraitCrop(s.sensorW, s.sensorH, s.quarterTurns)
         else CropGeometry.landscapeCrop(s.sensorW, s.sensorH, s.quarterTurns)
