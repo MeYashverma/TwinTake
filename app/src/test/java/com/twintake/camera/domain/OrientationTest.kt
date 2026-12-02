@@ -44,14 +44,38 @@ class OrientationTest {
     @Test
     fun appliedRotationSkipsSensorWhenBaked() {
         // Standard device: apply the desired upright rotation.
-        assertEquals(90, Orientation.appliedRotation(90, stHasBaked = false, calibration = 0))
-        // Pre-rotating device: ST already upright -> add nothing (this fixes the 180° preview).
-        assertEquals(0, Orientation.appliedRotation(90, stHasBaked = true, calibration = 0))
-        assertEquals(0, Orientation.appliedRotation(270, stHasBaked = true, calibration = 0))
+        assertEquals(90, Orientation.appliedRotation(90, stHasBaked = false, calibration = 0, sensorOrientation = 90))
+        // Pre-rotating device, PORTRAIT (desired == sensor): ST already upright -> device part 0.
+        assertEquals(0, Orientation.appliedRotation(90, stHasBaked = true, calibration = 0, sensorOrientation = 90))
+        assertEquals(0, Orientation.appliedRotation(270, stHasBaked = true, calibration = 0, sensorOrientation = 270))
         // Calibration always applies on top, even when baked.
-        assertEquals(90, Orientation.appliedRotation(90, stHasBaked = true, calibration = 90))
-        assertEquals(180, Orientation.appliedRotation(90, stHasBaked = false, calibration = 90))
-        assertEquals(0, Orientation.appliedRotation(270, stHasBaked = false, calibration = 90))
+        assertEquals(90, Orientation.appliedRotation(90, stHasBaked = true, calibration = 90, sensorOrientation = 90))
+        assertEquals(180, Orientation.appliedRotation(90, stHasBaked = false, calibration = 90, sensorOrientation = 90))
+        assertEquals(0, Orientation.appliedRotation(270, stHasBaked = false, calibration = 90, sensorOrientation = 270))
+    }
+
+    @Test
+    fun bakedRotationStillAppliesDeviceRotationInLandscape() {
+        // The reported bug: on a pre-rotating HAL the shader dropped the DEVICE rotation, so landscape was
+        // stuck 90° off (Auto didn't work; a manual offset compensated). The device part = desired − sensor.
+        // Rear sensor 90: desired per turns = 90/0/270/180 -> device part 0/270/180/90.
+        assertEquals(0, Orientation.appliedRotation(90, stHasBaked = true, calibration = 0, sensorOrientation = 90))
+        assertEquals(270, Orientation.appliedRotation(0, stHasBaked = true, calibration = 0, sensorOrientation = 90))
+        assertEquals(180, Orientation.appliedRotation(270, stHasBaked = true, calibration = 0, sensorOrientation = 90))
+        assertEquals(90, Orientation.appliedRotation(180, stHasBaked = true, calibration = 0, sensorOrientation = 90))
+        // Invariant: baked sensor (90) + shader device-part == desired (upright) in EVERY orientation, so
+        // the preview turns with the display instead of staying stuck. Auto (calibration 0) now works.
+        for (turns in 0..3) {
+            val desired = CropGeometry.outputRotation(90, front = false, quarterTurns = turns, displayRotationDeg = 0)
+            val shader = Orientation.appliedRotation(desired, stHasBaked = true, calibration = 0, sensorOrientation = 90)
+            assertEquals("total upright at turns=$turns", desired, (90 + shader) % 360)
+        }
+        // Front sensor 270 behaves the same (device part = desired − 270).
+        for (turns in 0..3) {
+            val desired = CropGeometry.outputRotation(270, front = true, quarterTurns = turns, displayRotationDeg = 0)
+            val shader = Orientation.appliedRotation(desired, stHasBaked = true, calibration = 0, sensorOrientation = 270)
+            assertEquals("front total upright at turns=$turns", desired, (270 + shader) % 360)
+        }
     }
 
     @Test
@@ -63,11 +87,11 @@ class OrientationTest {
 
     @Test
     fun aspectRotationMatchesOnScreenOrientation() {
-        // Standard device: shader applies the full rotation, ST adds nothing.
+        // Total on-screen rotation = desired + calibration, whether or not the HAL bakes the sensor rotation
+        // (baked sensor + shader device-part sums back to desired). This drives the cover/crop aspect.
         assertEquals(90, Orientation.aspectRotation(90, stHasBaked = false, calibration = 0))
-        // Pre-rotating HAL: shader adds 0 but the ST bakes a quarter-turn -> total 90 (odd -> swap).
         assertEquals(90, Orientation.aspectRotation(90, stHasBaked = true, calibration = 0))
-        assertEquals(90, Orientation.aspectRotation(270, stHasBaked = true, calibration = 0))
+        assertEquals(270, Orientation.aspectRotation(270, stHasBaked = true, calibration = 0))
         // The aspect swap parity must agree whether or not the HAL bakes the rotation.
         val standard = Orientation.aspectRotation(90, stHasBaked = false, calibration = 0)
         val baked = Orientation.aspectRotation(90, stHasBaked = true, calibration = 0)

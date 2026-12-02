@@ -37,23 +37,32 @@ object Orientation {
 
     /**
      * The rotation to actually apply in the shader.
-     * @param desired upright rotation from sensor characteristics (deg, clockwise)
-     * @param stHasBaked whether the ST transform already contains the sensor orientation
+     * @param desired upright rotation from sensor characteristics (deg, clockwise) = sensorOrientation
+     *   ∓ deviceRotation (see [CropGeometry.outputRotation])
+     * @param stHasBaked whether the ST transform already contains the SENSOR orientation
      * @param calibration user per-device offset (deg), always applied on top
+     * @param sensorOrientation the camera's SENSOR_ORIENTATION, needed to separate the device rotation
+     *   from the sensor mounting when the ST bakes the latter
      */
-    fun appliedRotation(desired: Int, stHasBaked: Boolean, calibration: Int): Int {
-        val base = if (stHasBaked) 0 else desired
+    fun appliedRotation(desired: Int, stHasBaked: Boolean, calibration: Int, sensorOrientation: Int): Int {
+        // When the ST transform bakes the SENSOR orientation we must STILL apply the DEVICE rotation, or
+        // the preview never turns with the device/display — it stays stuck at the sensor upright and is
+        // 90° off in landscape (the reported bug). `desired` = sensorOrientation ∓ deviceRotation, so the
+        // device part is `desired − sensorOrientation`. Previously this returned only `calibration`,
+        // dropping the device rotation entirely. Non-baked path is unchanged (apply the full desired).
+        val base = if (stHasBaked) desired - sensorOrientation else desired
         return norm(base + calibration)
     }
 
     /**
-     * The TOTAL on-screen rotation used for aspect/crop math: the shader rotation plus the quarter-turn
-     * the SurfaceTexture transform bakes in when [stHasBaked]. A baked rotation is 90/270 (odd), so +90
-     * gives the correct axis-swap parity. This guarantees the center-crop uses the same orientation the
-     * image is actually displayed in — fixing squash when a HAL pre-rotates the buffer.
+     * The TOTAL on-screen rotation used for aspect/crop math. Whether or not the ST bakes the sensor
+     * orientation, the viewer sees `desired + calibration` (baked sensor + shader device-part sums back to
+     * `desired`). Using this directly guarantees the center-crop/cover uses the same orientation the image
+     * is actually displayed in, for rear AND front, in every device orientation. [stHasBaked] is kept for
+     * call-site compatibility but no longer changes the result.
      */
     fun aspectRotation(desired: Int, stHasBaked: Boolean, calibration: Int): Int =
-        norm(appliedRotation(desired, stHasBaked, calibration) + if (stHasBaked) 90 else 0)
+        norm(desired + calibration)
 
     /**
      * Raw gravity-orientation bucket (Iteration 24 P2). [orientationDeg] is the

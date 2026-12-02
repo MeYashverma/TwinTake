@@ -546,7 +546,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         if (primaryFront) return
         val p = render.params
         val baked = render.backBakedRotation
-        val shaderRot = com.twintake.camera.domain.Orientation.appliedRotation(p.rotationPortrait, baked, p.rotationOffset)
+        val shaderRot = com.twintake.camera.domain.Orientation.appliedRotation(p.rotationPortrait, baked, p.rotationOffset, p.sensorOrientation)
         val aspectRot = com.twintake.camera.domain.Orientation.aspectRotation(p.rotationPortrait, baked, p.rotationOffset)
         val guardInset = maxOf(p.eisInset, EisMath.EDGE_GUARD_INSET)
         val fullAspect = CropGeometry.screenAspect(CropGeometry.Rect(0f, 0f, 1f, 1f), p.sensorW, p.sensorH, aspectRot)
@@ -832,6 +832,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     portraitCrop = CropGeometry.portraitCrop(streamW, streamH, turns),
                     landscapeCrop = CropGeometry.landscapeCrop(streamW, streamH, turns),
                     rotationPortrait = rot, rotationLandscape = rot,
+                    sensorOrientation = sensorOrientation,
+                    frontSensorOrientation = c?.front?.sensorOrientation ?: 270,
                     glScale = split.glCropScale,
                     eisDx = smoothWarpDx, eisDy = smoothWarpDy, eisInset = eisInset, rollDeg = smoothWarpRoll,
                     mirror = primaryFront && s.settings.mirrorFront,

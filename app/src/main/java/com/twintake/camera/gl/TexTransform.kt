@@ -34,11 +34,15 @@ object TexTransform {
         // aspect, so it never squeezes the image (Iteration 24 P1). Defaults to 1 (square) for callers that
         // pass rollDeg = 0 (guide overview, encoders without roll).
         outputAspect: Float = 1f,
+        // Camera SENSOR_ORIENTATION. When the ST transform bakes the sensor rotation, the shader must still
+        // apply the DEVICE rotation (rotationDeg − sensorOrientation) so the image turns with the display
+        // instead of staying stuck 90° off in landscape (Iteration 24 fix).
+        sensorOrientation: Int,
     ): FloatArray {
-        // Use the ST transform as-is when it already carries the sensor orientation; otherwise apply
-        // the desired upright rotation. The user calibration offset is always added. The horizon roll is
-        // applied SEPARATELY in screen space below (NOT added to this angle) so it stays isotropic.
-        val upright = Orientation.appliedRotation(rotationDeg, Orientation.stHasBakedRotation(st), calibration)
+        // Use the ST transform as-is for the SENSOR part when it already carries it, but STILL apply the
+        // device rotation; otherwise apply the full desired upright rotation. The user calibration offset is
+        // always added. The horizon roll is applied SEPARATELY in screen space below so it stays isotropic.
+        val upright = Orientation.appliedRotation(rotationDeg, Orientation.stHasBakedRotation(st), calibration, sensorOrientation)
         val theta = Math.toRadians(upright.toDouble())
         val c = cos(theta).toFloat()
         val s = sin(theta).toFloat()
