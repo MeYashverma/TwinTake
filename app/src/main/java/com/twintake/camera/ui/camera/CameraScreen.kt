@@ -1,13 +1,10 @@
 package com.twintake.camera.ui.camera
 
-import android.graphics.Outline
 import android.graphics.SurfaceTexture
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.TextureView
-import android.view.View
-import android.view.ViewOutlineProvider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -28,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material3.Icon
@@ -72,7 +70,6 @@ import com.twintake.camera.ui.camera.components.TeleprompterOverlay
 import com.twintake.camera.ui.camera.components.TeleprompterSheet
 import com.twintake.camera.ui.camera.components.TopBar
 import com.twintake.camera.ui.camera.components.ZoomBar
-import com.twintake.camera.ui.camera.components.ZoomTrackerFrame
 import com.twintake.camera.ui.components.Banner
 import com.twintake.camera.ui.components.HudPill
 import com.twintake.camera.ui.theme.CameraBlack
@@ -257,7 +254,7 @@ private fun PreviewStage(
     // B = mini / bottom / right. Draggable + expand icon in PiP; plain panel in Split.
     PreviewSurface(
         geo = geoB, slotA = false, viewModel = viewModel, state = state,
-        mediaOverlay = true, corner = 16.dp,
+        mediaOverlay = true, corner = if (pip) 16.dp else 0.dp,
         rollDeg = 0f, showGrid = state.settings.overlayGrid, showCrosshair = true, showLevel = false,
         gestures = false,
         // One transform detector handles both single-finger drag (reposition) and pinch (resize),
@@ -273,6 +270,115 @@ private fun PreviewStage(
         else Modifier,
         showExpand = pip, onExpand = { viewModel.toggleLayout() },
     )
+
+    // Rounded-corner radii (px) for the GL content rounding. The mini is rounded only when it FLOATS
+    // (PiP); in Split it is a full square panel on the black stage (radius 0 -> no black corners). The
+    // guide map is always a floating rounded window. Pushed to the renderer so content + border match.
+    val miniCorner = if (pip) 16.dp else 0.dp
+    val mapCorner = 12.dp
+    val miniRadiusPx = with(density) { miniCorner.toPx() }
+    val showGuide = state.showPipTracker && !frontBack
+    val guideGeo = if (showGuide) guideMapGeo(stage, state.guideMapAspect, state.guideExpanded, Offset(state.guideOffsetX, state.guideOffsetY)) else null
+    val mapRadiusPx = if (guideGeo != null) with(density) { mapCorner.toPx() } else 0f
+    androidx.compose.runtime.SideEffect { viewModel.setOverlayRadii(miniRadiusPx, mapRadiusPx) }
+
+    // Zoom guide map (P2): a separate floating wide overview + yellow crop rect, clear of the PiP mini
+    // (middle-right) and the zoom bar (below the stage). Default upper-left; draggable + expandable.
+    if (guideGeo != null) {
+        GuideMapWindow(
+            geo = guideGeo, corner = mapCorner, viewModel = viewModel,
+            expanded = state.guideExpanded, recording = state.isRecording,
+        )
+    }
+}
+
+/** Floating zoom guide-map window: a TextureView (previewC) whose GL content is the wide overview +
+ *  yellow crop rect, rounded in GL (transparent corners). Tap to recenter the crop, drag to move the
+ *  window, double-tap to reset, expand icon to enlarge. Never recorded; separate from the PiP (P2). */
+@Composable
+private fun GuideMapWindow(
+    geo: Geo,
+    corner: Dp,
+    viewModel: CameraViewModel,
+    expanded: Boolean,
+    recording: Boolean,
+) {
+    val density = LocalDensity.current
+    val wDp = with(density) { geo.w.toDp() }
+    val hDp = with(density) { geo.h.toDp() }
+    if (wDp <= 0.dp || hDp <= 0.dp) return
+    Box(
+        Modifier
+            .offset { IntOffset(geo.x.roundToInt(), geo.y.roundToInt()) }
+            .size(wDp, hDp)
+            // Drag repositions the window; tap recenters the digital crop on the tapped landmark.
+            .pointerInput(Unit) {
+                detectDragGestures { change, drag -> change.consume(); viewModel.dragGuide(drag.x, drag.y) }
+            }
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { o -> viewModel.tapGuideMap(o.x / size.width, o.y / size.height) },
+                    onDoubleTap = { viewModel.resetGuide() },
+                )
+            },
+    ) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                TextureView(ctx).apply {
+                    isOpaque = false   // GL rounded corners are alpha-0 -> reveal the main preview (P3)
+                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        private var surface: Surface? = null
+                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                            surface = Surface(st).also { viewModel.attachPreviewC(it) }
+                        }
+                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                            viewModel.attachPreviewC(null); surface?.release(); surface = null; return true
+                        }
+                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                    }
+                }
+            },
+        )
+        // Hairline rounded border (content is already rounded in GL). Red while recording.
+        PreviewFrame(recording = recording, corner = corner, fillCorners = false, modifier = Modifier.fillMaxSize())
+        // Expand/collapse icon (top-right of the map), clear of the yellow rect which sits centrally.
+        Box(
+            Modifier.align(Alignment.TopEnd).padding(4.dp)
+                .size(22.dp).clip(RoundedCornerShape(6.dp))
+                .background(Color.Black.copy(alpha = 0.45f))
+                .pointerInput(Unit) { detectTapGestures(onTap = { viewModel.toggleGuideExpanded() }) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                if (expanded) Icons.Filled.CloseFullscreen else Icons.Filled.OpenInFull,
+                if (expanded) "Collapse guide map" else "Expand guide map",
+                tint = Color.White, modifier = Modifier.size(13.dp),
+            )
+        }
+    }
+}
+
+/** Guide-map geometry: compact floating window sized to the upright full-feed aspect (so the overview
+ *  shows the whole wide scene). Default upper-left of the stage, clear of the middle-right PiP mini and
+ *  the zoom bar below; draggable anywhere inside the stage. Expanded ~1.7x larger (P2). */
+private fun guideMapGeo(stage: Rect, aspect: Float, expanded: Boolean, drag: Offset): Geo {
+    val stageW = stage.width
+    val stageH = stage.height
+    val a = if (aspect > 0f) aspect else 0.75f
+    var w = stageW * (if (expanded) 0.58f else 0.34f)
+    var h = w / a
+    val maxH = stageH * (if (expanded) 0.62f else 0.42f)
+    if (h > maxH) { h = maxH; w = h * a }
+    val margin = stageW * 0.04f
+    val defX = stage.left + margin
+    val defY = stage.top + margin
+    val minX = stage.left + margin
+    val maxX = (stage.right - w - margin).coerceAtLeast(minX)
+    val minY = stage.top + margin
+    val maxY = (stage.bottom - h - margin).coerceAtLeast(minY)
+    return Geo((defX + drag.x).coerceIn(minX, maxX), (defY + drag.y).coerceIn(minY, maxY), w, h)
 }
 
 /** One preview surface: SurfaceView + guides + rounded frame + optional gestures/overlay. */
@@ -306,9 +412,9 @@ private fun PreviewSurface(
         PreviewSurfaceView(slotA, viewModel, Modifier.fillMaxSize(), mediaOverlay, corner = corner)
         PreviewGuides(rollDeg = rollDeg, showGrid = showGrid, showCrosshair = showCrosshair, showLevel = showLevel, levelValid = state.levelValid, modifier = Modifier.fillMaxSize())
         if (slotA) FocusRing(state.focusTap, Modifier.fillMaxSize())
-        if (slotA && state.showPipTracker) ZoomTrackerFrame(state.sensorW, state.sensorH, Modifier.fillMaxSize())
-        // Slot B is a TextureView already clipped to the rounded outline (true content clipping); only
-        // stroke its border. Slot A is a SurfaceView on the black stage, so paint the corner slivers.
+        // Slot B is a TextureView whose live content is rounded IN GL with a transparent clear (alpha-0
+        // corners reveal the main preview), so only stroke its border here. Slot A is a SurfaceView on
+        // the black stage, so paint the corner slivers with the stage background.
         PreviewFrame(recording = state.isRecording, corner = corner, fillCorners = slotA, modifier = Modifier.fillMaxSize())
         if (gestures) {
             Box(
@@ -369,16 +475,10 @@ private fun PreviewSurfaceView(
             modifier = modifier,
             factory = { ctx ->
                 TextureView(ctx).apply {
+                    // Transparent so the GL rounded corners (alpha-0 via SDF discard + transparent clear)
+                    // reveal the main SurfaceView preview behind them — never black wedges (P3). No
+                    // clipToOutline: that clipped over an opaque-black GL clear and exposed black corners.
                     isOpaque = false
-                    val r = corner.value * ctx.resources.displayMetrics.density
-                    if (r > 0f) {
-                        outlineProvider = object : ViewOutlineProvider() {
-                            override fun getOutline(view: View, outline: Outline) {
-                                outline.setRoundRect(0, 0, view.width, view.height, r)
-                            }
-                        }
-                        clipToOutline = true
-                    }
                     surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                         private var surface: Surface? = null
                         override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {

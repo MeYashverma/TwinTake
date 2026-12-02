@@ -164,6 +164,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     private var previewASurface: android.view.Surface? = null
     private var previewBSurface: android.view.Surface? = null
+    private var previewCSurface: android.view.Surface? = null
 
     /** A = portrait/back crop, B = landscape (Single) or front (Front/Back). */
     fun setPreviewSurfaces(a: android.view.Surface?, b: android.view.Surface?) {
@@ -184,6 +185,62 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         if (surface === previewBSurface) return
         previewBSurface = surface
         render.setPreviewSurfaces(previewASurface, previewBSurface)
+    }
+
+    /** Zoom guide-map window (P2, Iter16). Idempotent like A/B; separate from the PiP surfaces. */
+    fun attachPreviewC(surface: android.view.Surface?) {
+        if (surface === previewCSurface) return
+        previewCSurface = surface
+        render.setPreviewSurfaceC(surface)
+    }
+
+    /** Rounded-corner radii (px) for the mini (B) and guide map (C), so GL content rounding matches the
+     *  Compose border stroke. Called from the layout when sizes change (P3). */
+    fun setOverlayRadii(miniPx: Float, mapPx: Float) = render.setOverlayRadii(miniPx, mapPx)
+
+    /**
+     * Tap on the overview to move the digital crop center (P2). [fx]/[fy] are window-normalized
+     * (y-down, 0..1). The map window is sized to the upright full-feed aspect, so the overview's
+     * cover-fit is a no-op (uvScale 1,1) and the tap maps LINEARLY to an upright-space pan offset:
+     * panX = fx-0.5, panY = 0.5-fy (y-up). Clamped to the pan room at the current zoom, then animated.
+     * WYSIWYG: the same pan drives the recorded crop. Back-camera only (no mirror), so no flip needed.
+     */
+    fun tapGuideMap(fx: Float, fy: Float) {
+        val zoom = _state.value.zoom
+        val targetX = com.twintake.camera.domain.GuideMap.clampPan(fx - 0.5f, zoom)
+        val targetY = com.twintake.camera.domain.GuideMap.clampPan(0.5f - fy, zoom)
+        animatePan(targetX, targetY)
+    }
+
+    /** Smoothly move the crop pan toward a target (flicker-free, no camera restart). */
+    private fun animatePan(tx: Float, ty: Float) {
+        panJob?.cancel()
+        panJob = viewModelScope.launch {
+            val steps = 12
+            val sx = _state.value.guidePanX
+            val sy = _state.value.guidePanY
+            for (i in 1..steps) {
+                val f = i.toFloat() / steps
+                val ease = f * f * (3f - 2f * f)   // smoothstep
+                _state.update { it.copy(guidePanX = sx + (tx - sx) * ease, guidePanY = sy + (ty - sy) * ease) }
+                kotlinx.coroutines.delay(16)
+            }
+        }
+    }
+    private var panJob: kotlinx.coroutines.Job? = null
+
+    /** Expand/collapse the guide map to a larger overview. */
+    fun toggleGuideExpanded() { _state.update { it.copy(guideExpanded = !it.guideExpanded) } }
+
+    /** Drag-reposition the guide map (clamped on-screen by the layout). */
+    fun dragGuide(dx: Float, dy: Float) {
+        _state.update { it.copy(guideOffsetX = it.guideOffsetX + dx, guideOffsetY = it.guideOffsetY + dy) }
+    }
+
+    /** Restore the map's default size + position + centered crop. */
+    fun resetGuide() {
+        panJob?.cancel()
+        _state.update { it.copy(guideExpanded = false, guideOffsetX = 0f, guideOffsetY = 0f, guidePanX = 0f, guidePanY = 0f) }
     }
 
     /** Layout Switcher (and the PiP expand icon): PiP <-> Split, in both camera modes. */
@@ -476,6 +533,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 // start() creates the encoders + their input surfaces; only then are they non-null.
                 rec.start()
                 val tEnc = android.os.SystemClock.elapsedRealtime()
+                // Per-take GL frame-drop counters start fresh so the summary reports this take's drops.
+                render.resetFrameStats()
                 // Attach encoder windows + start the clock atomically on the GL thread so the shared
                 // time origin anchors to the first frame actually encoded (P3 startup sync).
                 render.beginRecording(rec, rec.portraitSurface, rec.landscapeSurface)
@@ -499,6 +558,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _state.update { it.copy(recorderState = RecorderState.STOPPING) }
             render.endRecording()
+            // Report genuine GL capture drops for this take in the recorder's stop summary (P1).
+            val (consumed, dropped) = render.frameStats()
+            rec.glConsumedFrames = consumed; rec.glDroppedFrames = dropped
             val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { rec.stop() }
             for (h in handles) takesRepo.finalize(h, result.success)
             recorder = null
@@ -563,6 +625,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             var lastZoomPushed = -1f
             var lastLevelPush = 0L
             var lastElapsed = -1L
+            var lastMapAspect = -1f
             while (true) {
                 // Idle while backgrounded (camera closed) to avoid wasted CPU / heat.
                 if (!appInForeground) { delay(250); continue }
@@ -612,6 +675,13 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 val sensorOrientation = lens?.sensorOrientation ?: 90
                 val rot = CropGeometry.outputRotation(sensorOrientation, primaryFront, turns, displayRot)
                 val frontRot = CropGeometry.outputRotation(c?.front?.sensorOrientation ?: 270, true, turns, displayRot)
+                // Upright full-feed aspect for the guide-map window: sizing the overview to THIS aspect
+                // makes its cover-fit a no-op (full wide scene shown) and the tap->pan mapping exact,
+                // on every HAL (baked or not). Matches RenderThread.drawGuideMap's fullAspect.
+                val mapAspect = CropGeometry.screenAspect(
+                    CropGeometry.Rect(0f, 0f, 1f, 1f), streamW, streamH,
+                    com.twintake.camera.domain.Orientation.aspectRotation(rot, render.backBakedRotation, s.settings.rotationOffset),
+                )
                 render.params = RenderParams(
                     sensorW = streamW, sensorH = streamH,
                     portraitCrop = CropGeometry.portraitCrop(streamW, streamH, turns),
@@ -628,6 +698,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     frontRotation = frontRot,
                     rotationOffset = s.settings.rotationOffset,
                     trackerActive = trackerOn,
+                    fps = s.resolved.fps,
+                    // Intentional crop pan only in the guide-map range; clamped to the room at this zoom
+                    // so it auto-shrinks on zoom-out and resets to 0 on camera switch / below 15x.
+                    panX = if (trackerOn) com.twintake.camera.domain.GuideMap.clampPan(s.guidePanX, displayZoom) else 0f,
+                    panY = if (trackerOn) com.twintake.camera.domain.GuideMap.clampPan(s.guidePanY, displayZoom) else 0f,
                 )
                 // Throttle UI recomposition: push zoom only while it actually changes (zoom animation),
                 // the level at ~12Hz, and elapsed only when the second ticks. At idle this pushes almost
@@ -639,11 +714,13 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 val levelDue = now - lastLevelPush >= 80
                 val elapsedChanged = elapsed != null && elapsed != lastElapsed
                 val trackerChanged = tracker != s.showPipTracker
-                if (zoomChanged || levelDue || elapsedChanged || trackerChanged) {
+                val mapAspectChanged = kotlin.math.abs(mapAspect - lastMapAspect) > 0.001f
+                if (zoomChanged || levelDue || elapsedChanged || trackerChanged || mapAspectChanged) {
                     _state.update {
                         it.copy(
                             zoom = displayZoom,
                             showPipTracker = tracker,
+                            guideMapAspect = mapAspect,
                             // Remap the gravity roll to the upright UI orientation so portrait AND
                             // landscape read 0 when level (P6). Invalid near face-up/down.
                             levelRollDeg = com.twintake.camera.domain.LevelMath.forDisplay(warp.levelRollDeg, turns, displayRot),
@@ -653,6 +730,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     lastZoomPushed = displayZoom
                     lastLevelPush = now
+                    lastMapAspect = mapAspect
                     if (elapsed != null) lastElapsed = elapsed
                 }
                 if (storageTick++ % 60 == 0) {

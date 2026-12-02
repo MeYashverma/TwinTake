@@ -23,6 +23,7 @@ class FrameProgram {
     private var uBlur = 0
     private var uRounded = 0
     private var uRadius = 0
+    private var uResolution = 0
     private var uSolid = 0
     private var uSolidColor = 0
 
@@ -46,12 +47,14 @@ class FrameProgram {
         uBlur = GLES20.glGetUniformLocation(program, "uBlur")
         uRounded = GLES20.glGetUniformLocation(program, "uRounded")
         uRadius = GLES20.glGetUniformLocation(program, "uRadius")
+        uResolution = GLES20.glGetUniformLocation(program, "uResolution")
         uSolid = GLES20.glGetUniformLocation(program, "uSolid")
         uSolidColor = GLES20.glGetUniformLocation(program, "uSolidColor")
     }
 
     fun draw(textureId: Int, texMatrix: FloatArray, texelW: Float, texelH: Float,
-             sharpen: Float, blur: Float, rounded: Boolean, radius: Float) {
+             sharpen: Float, blur: Float, rounded: Boolean, radius: Float,
+             resW: Float = 1f, resH: Float = 1f) {
         GLES20.glUseProgram(program)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
@@ -68,7 +71,8 @@ class FrameProgram {
         GLES20.glUniform1f(uSharpen, sharpen)
         GLES20.glUniform1f(uBlur, blur)
         GLES20.glUniform1f(uRounded, if (rounded) 1f else 0f)
-        GLES20.glUniform1f(uRadius, radius)
+        GLES20.glUniform1f(uRadius, radius)          // corner radius in WINDOW pixels
+        GLES20.glUniform2f(uResolution, resW, resH)  // window size in pixels (for aspect-correct SDF)
         GLES20.glUniform1f(uSolid, 0f)
 
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
@@ -88,6 +92,7 @@ class FrameProgram {
         GLES20.glVertexAttribPointer(aTexCoord, 2, GLES20.GL_FLOAT, false, 16, quad)
         GLES20.glEnableVertexAttribArray(aTexCoord)
         GLES20.glUniform1f(uSolid, 1f)
+        GLES20.glUniform1f(uRounded, 0f)   // solid overlays (guide rect) are never SDF-clipped
         GLES20.glUniform4f(uSolidColor, r, g, b, a)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         GLES20.glUniform1f(uSolid, 0f)
@@ -125,6 +130,7 @@ class FrameProgram {
             uniform float uBlur;
             uniform float uRounded;
             uniform float uRadius;
+            uniform vec2 uResolution;
             uniform float uSolid;
             uniform vec4 uSolidColor;
 
@@ -159,7 +165,12 @@ class FrameProgram {
                     c = clamp(c * (1.0 + 4.0 * k) - (n + s + e + w) * k, 0.0, 1.0);
                 }
                 if (uRounded > 0.5) {
-                    vec2 p = abs(vLocal - vec2(0.5)) - (vec2(0.5) - vec2(uRadius));
+                    // Window-space rounded-rect SDF (gl_FragCoord is in window pixels, y-up), so the
+                    // corners are circular regardless of window aspect AND independent of the cover
+                    // virtual-viewport overflow. Discarded fragments keep the TRANSPARENT clear color
+                    // (alpha 0), so the rounded corners genuinely reveal the main preview behind them.
+                    vec2 halfSize = uResolution * 0.5;
+                    vec2 p = abs(gl_FragCoord.xy - halfSize) - (halfSize - vec2(uRadius));
                     float dist = length(max(p, 0.0)) - uRadius;
                     if (dist > 0.0) discard;
                 }

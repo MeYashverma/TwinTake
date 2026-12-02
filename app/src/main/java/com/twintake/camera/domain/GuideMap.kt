@@ -20,7 +20,7 @@ import kotlin.math.sin
  *
  * Coordinate conventions:
  *  - "upright" space = the full sensor frame after the shader's upright rotation, y UP (GL), 0..1.
- *  - the guide rect is returned in overview-inset space, y UP (matches drawTracker's GL coords).
+ *  - the guide rect is returned in overview-window space, y UP (matches drawGuideMap's GL coords).
  *  - tapToSensor returns sensor active-array coords, y DOWN (MeteringRectangle convention).
  */
 object GuideMap {
@@ -38,6 +38,21 @@ object GuideMap {
         val os = overscan.coerceAtLeast(1f)
         return if (fa < wa) (1f / os) to (fa / wa / os)
         else (wa / fa / os) to (1f / os)
+    }
+
+    /**
+     * Maximum intentional crop-center offset (upright normalized) at a given total [zoom], so the
+     * digital crop never leaves the guarded wide feed. At 1x the crop fills the frame (no pan room);
+     * at high zoom the tiny crop can move almost anywhere. A 0.10 safety margin keeps the EIS/edge
+     * guard intact (no black edges when panning).
+     */
+    fun maxPan(zoom: Float): Float =
+        (0.5f - 0.5f / zoom.coerceAtLeast(1f) - 0.10f).coerceAtLeast(0f)
+
+    /** Clamp a pan offset to the available room at [zoom]. */
+    fun clampPan(pan: Float, zoom: Float): Float {
+        val m = maxPan(zoom)
+        return pan.coerceIn(-m, m)
     }
 
     /** Rotate a vector by [deg] (CCW, y-up space). */

@@ -240,34 +240,6 @@ fun FocusRing(tap: FocusTap?, modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * Rounded-corner frame + hairline border for the GL zoom mini-viewfinder inset. The GL tracker draws a
- * rectangular wide feed top-right; this overlay paints the corner slivers with the screen background and
- * strokes a rounded border so the mini reads as a clean rounded window (no hard black corners). Geometry
- * mirrors RenderThread.drawTracker (width 30%, right margin 4%, top 12%, upright sensor aspect).
- * Compose-only; never recorded.
- */
-@Composable
-fun ZoomTrackerFrame(sensorW: Int, sensorH: Int, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val bw = size.width * 0.30f
-        val bh = bw * sensorW.toFloat() / sensorH.toFloat()
-        val margin = size.width * 0.04f
-        val x = size.width - bw - margin
-        val y = size.height * 0.12f
-        val r = 10.dp.toPx()
-        val path = Path().apply {
-            fillType = PathFillType.EvenOdd
-            addRect(Rect(x, y, x + bw, y + bh))
-            addRoundRect(RoundRect(x, y, x + bw, y + bh, CornerRadius(r, r)))
-        }
-        drawPath(path, CameraBlack)
-        drawRoundRect(
-            color = Color.White.copy(alpha = 0.25f),
-            topLeft = Offset(x, y),
-            size = Size(bw, bh),
-            cornerRadius = CornerRadius(r, r),
-            style = Stroke(width = 1.5f),
-        )
-    }
-}
+// ZoomTrackerFrame removed (Iter16): the zoom guide map is now a dedicated floating GL window
+// (RenderThread.drawGuideMap + GuideMapWindow), rounded in GL with transparent corners. The old
+// in-main inset + black corner-sliver overlay is gone (it painted black wedges over the live feed).

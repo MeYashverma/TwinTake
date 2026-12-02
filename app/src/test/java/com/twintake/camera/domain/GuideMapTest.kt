@@ -105,6 +105,48 @@ class GuideMapTest {
     }
 
     @Test
+    fun maxPanZeroAt1x() {
+        // At 1x the crop fills the frame -> no room to pan (never exposes black edges).
+        assertEquals(0f, GuideMap.maxPan(1f), 1e-4f)
+        assertEquals(0f, GuideMap.maxPan(0.5f), 1e-4f)   // coerced to >=1
+    }
+
+    @Test
+    fun maxPanGrowsWithZoom() {
+        assertTrue(GuideMap.maxPan(20f) > GuideMap.maxPan(5f))
+        assertTrue(GuideMap.maxPan(100f) > GuideMap.maxPan(20f))
+        // Bounded well below 0.5 so the guarded feed edge is never reached.
+        assertTrue(GuideMap.maxPan(100f) < 0.5f)
+    }
+
+    @Test
+    fun clampPanBoundsSymmetric() {
+        val z = 30f
+        val m = GuideMap.maxPan(z)
+        assertEquals(m, GuideMap.clampPan(0.9f, z), 1e-4f)
+        assertEquals(-m, GuideMap.clampPan(-0.9f, z), 1e-4f)
+        assertEquals(0.1f, GuideMap.clampPan(0.1f, z), 1e-4f)   // within room: unchanged
+        assertEquals(0f, GuideMap.clampPan(0.4f, 1f), 1e-4f)    // no room at 1x
+    }
+
+    @Test
+    fun pannedCropStaysInsideGuardedFeed() {
+        // At max pan the crop center + half-extent must not exceed the guarded feed edge (0.9 for a
+        // 0.10 guard), so panning never reveals black. Use the real effectiveCrop with the pan added
+        // as an upright warp (shaderRot 0 so warp == upright offset).
+        val z = 40f
+        val pan = GuideMap.maxPan(z)
+        // rot 0 -> upright aspect 4:3; window AND overview sized to it (cover-fit no-op, as the renderer
+        // guarantees), so the pan maps 1:1 to the crop center shift.
+        val r = GuideMap.effectiveCrop(
+            sw, sh, 0, 0, 1f / z, 0.10f, pan, 0f, 0f, false,
+            4f / 3f, 1f, 4f / 3f,
+        )
+        assertTrue(r.cx + r.w / 2f <= 0.9f + 1e-3f)
+        assertTrue(r.cx - r.w / 2f >= 0.1f - 1e-3f)
+    }
+
+    @Test
     fun windowFractionsCoverAndOverscan() {
         val (fx, fy) = GuideMap.windowFractions(0.75f, 0.5625f, 1f)
         assertEquals(0.75f, fx, 1e-3f)

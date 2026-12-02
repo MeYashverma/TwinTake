@@ -46,8 +46,20 @@ class RenderThread {
 
     private var previewA: WindowSurface? = null
     private var previewB: WindowSurface? = null
+    // Dedicated zoom guide-map window (P2, Iter16): a separate floating TextureView so it is clipped
+    // and positioned independently of the main preview and the 16:9 / front mini. Never recorded.
+    private var previewC: WindowSurface? = null
     private var portrait: WindowSurface? = null
     private var landscape: WindowSurface? = null
+
+    // Coalesce camera-frame bursts into a single GL draw so a slow (4K) encoder swap cannot queue many
+    // redundant draws (P1). One pending draw at a time; it always consumes the LATEST camera frame.
+    private val drawPending = java.util.concurrent.atomic.AtomicBoolean(false)
+    // Frame-drop diagnostics (P1): estimate dropped camera frames from sensor-timestamp gaps.
+    @Volatile private var lastFrameTs = 0L
+    @Volatile private var glDroppedFrames = 0L
+    @Volatile private var glConsumedFrames = 0L
+    private var dropLogFrames = 0
 
     @Volatile var params: RenderParams = RenderParams()
     @Volatile var clock: FrameClock? = null
@@ -59,10 +71,22 @@ class RenderThread {
     @Volatile private var streamH = 1440
     @Volatile private var pendingA: Surface? = null
     @Volatile private var pendingB: Surface? = null
+    @Volatile private var pendingC: Surface? = null
     // The Android Surface currently bound to each preview EGL window. Tracked so a layout toggle that
     // only RESIZES a surface (same Surface object) does not destroy/recreate it -> zero black frames.
     private var previewASurface: Surface? = null
     private var previewBSurface: Surface? = null
+    private var previewCSurface: Surface? = null
+    /** Main preview window aspect (w/h), captured each frame so the guide-map rectangle uses the exact
+     *  primary crop geometry. */
+    @Volatile private var mainAspect = 9f / 16f
+    // Corner radii (window pixels) for the rounded floating windows, set by the Compose layout so the
+    // GL content rounding matches the Compose border stroke exactly (P3). 0 = square (no rounding).
+    @Volatile private var miniRadiusPx = 0f
+    @Volatile private var mapRadiusPx = 0f
+
+    /** Set the rounded-corner radii (px) for the 16:9/front mini (B) and the zoom guide map (C). */
+    fun setOverlayRadii(miniPx: Float, mapPx: Float) { miniRadiusPx = miniPx; mapRadiusPx = mapPx }
 
     var onError: ((String) -> Unit)? = null
 
@@ -76,11 +100,12 @@ class RenderThread {
                 backTex = GlUtil.createOesTexture()
                 backSt = SurfaceTexture(backTex).apply {
                     setDefaultBufferSize(streamW, streamH)
-                    setOnFrameAvailableListener({ handler.post { drawFrame() } }, handler)
+                    setOnFrameAvailableListener({ scheduleDraw() }, handler)
                 }
                 backSurface = Surface(backSt)
                 pendingA?.let { previewA = safeWindow(it); previewASurface = it }
                 pendingB?.let { previewB = safeWindow(it); previewBSurface = it }
+                pendingC?.let { previewC = safeWindow(it); previewCSurface = it }
             } catch (e: Exception) {
                 onError?.invoke("GL init failed: ${e.message}")
             } finally {
@@ -108,7 +133,7 @@ class RenderThread {
                     frontTex = GlUtil.createOesTexture()
                     frontSt = SurfaceTexture(frontTex).apply {
                         setDefaultBufferSize(1280, 720)
-                        setOnFrameAvailableListener({ handler.post { drawFrame() } }, handler)
+                        setOnFrameAvailableListener({ scheduleDraw() }, handler)
                     }
                     frontSurface = Surface(frontSt)
                 }
@@ -143,6 +168,40 @@ class RenderThread {
             }
         }
     }
+
+    /** Attach the dedicated zoom guide-map window (P2). Idempotent per Surface, like A/B. */
+    fun setPreviewSurfaceC(surface: Surface?) {
+        if (!::handler.isInitialized) { pendingC = surface; return }
+        handler.post {
+            if (surface !== previewCSurface) {
+                previewC?.release(); previewC = null; previewCSurface = surface
+                previewC = safeWindow(surface)
+            }
+        }
+    }
+
+    /**
+     * Coalesce camera-frame bursts: only one draw is queued at a time. If the GL thread is busy (e.g.
+     * blocked on a 4K encoder swap), extra onFrameAvailable callbacks do NOT pile up redundant draws;
+     * the single pending draw consumes the latest frame when it runs. Reduces GL load + duplicate draws
+     * that previously irregularized frame pacing (P1).
+     */
+    private fun scheduleDraw() {
+        if (drawPending.compareAndSet(false, true)) {
+            handler.post {
+                drawPending.set(false)
+                drawFrame()
+            }
+        }
+    }
+
+    /** Reset GL frame-drop diagnostics at record start so counts are per-take (P1). */
+    fun resetFrameStats() {
+        lastFrameTs = 0L; glDroppedFrames = 0L; glConsumedFrames = 0L; dropLogFrames = 0
+    }
+
+    /** (consumed, dropped) camera-frame counts since the last reset, for the take summary (P1). */
+    fun frameStats(): Pair<Long, Long> = glConsumedFrames to glDroppedFrames
 
     fun setEncoderSurfaces(portraitSurface: Surface?, landscapeSurface: Surface?) {
         if (!::handler.isInitialized) return
@@ -204,6 +263,23 @@ class RenderThread {
             backBakedRotation = Orientation.stHasBakedRotation(backMat)
             val ts = st.timestamp
             val p = params
+            // Frame-drop diagnostics (P1): a sensor-timestamp gap larger than ~1.5 frame periods means
+            // intermediate camera frames were dropped (updateTexImage latches only the latest). Count
+            // and log them so missing opening frames are REPORTED, never hidden by the PTS anchor.
+            if (lastFrameTs != 0L && ts > lastFrameTs) {
+                val gap = ts - lastFrameTs
+                val period = 1_000_000_000L / p.fps.coerceAtLeast(1)
+                if (gap > period * 3 / 2) {
+                    val dropped = (gap / period) - 1
+                    glDroppedFrames += dropped
+                    if (clock != null && dropLogFrames < 30) {
+                        dropLogFrames++
+                        android.util.Log.w("TwinTakeRec", "GL drop ~$dropped frames gapMs=${gap / 1_000_000} (total ${glDroppedFrames})")
+                    }
+                }
+            }
+            lastFrameTs = ts
+            glConsumedFrames++
             val frontReady = p.frontBackMode && frontSt != null
             if (frontReady) {
                 frontSt?.let { runCatching { it.updateTexImage() }; it.getTransformMatrix(frontMat) }
@@ -226,15 +302,24 @@ class RenderThread {
             }
             // Live previews (always, independent of recording AND of whether the landscape FILE is
             // enabled — the PiP/Split mini always shows the 16:9 crop so the layout never goes blank).
-            // The zoom tracker rides on the main portrait view (A); the 16:9 / front mini (B) never
-            // carries it, so the two never collide.
-            // 9:16 main: full upright frame clipped left/right (never squeezed sideways); tracker rides here.
-            previewA?.let { drawCoverClip(it, prog, p, ts, tracker = p.trackerActive) }
+            // 9:16 main: full upright frame clipped left/right (never squeezed sideways).
+            previewA?.let {
+                drawCoverClip(it, prog, p, ts)
+                if (it.width > 0 && it.height > 0) mainAspect = it.width.toFloat() / it.height.toFloat()
+            }
+            // The mini (B) is a floating rounded window in PiP: round it in GL with a transparent clear
+            // so its corners are alpha-0 and reveal the main preview (P3). In Split it is a full panel
+            // (radius 0 -> square, opaque). frontReady = front camera mini; else the 16:9 back crop.
+            val miniR = miniRadiusPx
             if (frontReady) {
-                previewB?.let { drawFront(it, prog, p, ts) }
+                previewB?.let { drawFront(it, prog, p, ts, rounded = miniR > 0f, radiusPx = miniR) }
             } else {
-                // 16:9 mini/Split: same guaranteed path, clipped top/bottom to the wide window.
-                previewB?.let { drawCoverClip(it, prog, p, ts) }
+                previewB?.let { drawCoverClip(it, prog, p, ts, rounded = miniR > 0f, radiusPx = miniR) }
+            }
+            // Zoom guide map: a SEPARATE floating window (wide overview + yellow crop rect), never an
+            // inset in the main view and never recorded. Only drawn when active (>=15x) to save GPU.
+            if (p.trackerActive && !frontReady) {
+                previewC?.let { drawGuideMap(it, prog, p, ts) }
             }
         } catch (e: Exception) {
             onError?.invoke("Render error: ${e.message}")
@@ -258,11 +343,14 @@ class RenderThread {
      * the same rotation the proven 16:9 view uses. No UV scaling — viewport geometry + clipping. The
      * overflow also means EIS warp/roll edges fall outside the window, so no black corners leak in.
      */
-    private fun drawCoverClip(win: WindowSurface, prog: FrameProgram, p: RenderParams, pts: Long, tracker: Boolean = false) {
+    private fun drawCoverClip(win: WindowSurface, prog: FrameProgram, p: RenderParams, pts: Long,
+                              rounded: Boolean = false, radiusPx: Float = 0f) {
         if (!win.makeCurrent()) return
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         GLES20.glViewport(0, 0, win.width, win.height)
-        GLES20.glClearColor(0f, 0f, 0f, 1f)
+        // Rounded floating windows clear to TRANSPARENT so the SDF-discarded corners are alpha-0 and
+        // reveal the main preview behind them (never black wedges). Full-bleed outputs clear opaque.
+        if (rounded) GLES20.glClearColor(0f, 0f, 0f, 0f) else GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         // Upright full-frame aspect (w/h). Same rotation path as the proven 16:9 view.
         val baked = Orientation.stHasBakedRotation(backMat)
@@ -290,94 +378,104 @@ class RenderThread {
         // Full frame, same rotation/zoom/EIS (uvScale defaults to 1): the virtual viewport already matches
         // the content aspect, so neither view can be stretched or squeezed. guardInset also hides the
         // sensor's border columns/rows so the 16:9 mini fills its rounded box edge-to-edge.
-        val tex = TexTransform.build(backMat, TexTransform.FULL, p.rotationPortrait, p.glScale, p.eisDx, p.eisDy, p.rollDeg, p.mirror, guardInset, p.rotationOffset)
-        prog.draw(backTex, tex, 1f / p.sensorW, 1f / p.sensorH, p.sharpen, p.blur, false, 0f)
-        if (tracker) {
-            val shaderRot = Orientation.appliedRotation(p.rotationPortrait, baked, p.rotationOffset)
-            drawTracker(prog, win, p, fullAspect, overscan, guardInset, shaderRot, aspectRot)
-        }
+        // Intentional crop pan (tap-to-recenter, P2): convert the upright-space offset to sensor space
+        // via the shader rotation and add it to the EIS warp. Applied to preview AND encoders (WYSIWYG).
+        val shaderRot = Orientation.appliedRotation(p.rotationPortrait, baked, p.rotationOffset)
+        val th = Math.toRadians(shaderRot.toDouble())
+        val pc = kotlin.math.cos(th).toFloat(); val ps = kotlin.math.sin(th).toFloat()
+        val warpX = p.eisDx + (pc * p.panX - ps * p.panY)
+        val warpY = p.eisDy + (ps * p.panX + pc * p.panY)
+        val tex = TexTransform.build(backMat, TexTransform.FULL, p.rotationPortrait, p.glScale, warpX, warpY, p.rollDeg, p.mirror, guardInset, p.rotationOffset)
+        prog.draw(backTex, tex, 1f / p.sensorW, 1f / p.sensorH, p.sharpen, p.blur, rounded, radiusPx, win.width.toFloat(), win.height.toFloat())
         win.swap(pts)
     }
 
     /** Draw the front camera filling the surface (Front/Back second file/preview). */
-    private fun drawFront(win: WindowSurface, prog: FrameProgram, p: RenderParams, pts: Long) {
+    private fun drawFront(win: WindowSurface, prog: FrameProgram, p: RenderParams, pts: Long,
+                          rounded: Boolean = false, radiusPx: Float = 0f) {
         if (!win.makeCurrent()) return
         GLES20.glViewport(0, 0, win.width, win.height)
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
-        GLES20.glClearColor(0f, 0f, 0f, 1f)
+        if (rounded) GLES20.glClearColor(0f, 0f, 0f, 0f) else GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         val baked = Orientation.stHasBakedRotation(frontMat)
         val aspectRot = Orientation.aspectRotation(p.frontRotation, baked, p.rotationOffset)
         val inputAspect = CropGeometry.screenAspect(TexTransform.FULL, 1280, 720, aspectRot)
         val (uvX, uvY) = CropGeometry.coverUvScale(inputAspect, win.width.toFloat() / win.height.toFloat())
         val tex = TexTransform.build(frontMat, TexTransform.FULL, p.frontRotation, 1f, 0f, 0f, 0f, p.frontMirror, 0f, p.rotationOffset, uvX, uvY)
-        prog.draw(frontTex, tex, 1f / 1280f, 1f / 720f, 0f, 0f, false, 0f)
+        prog.draw(frontTex, tex, 1f / 1280f, 1f / 720f, 0f, 0f, rounded, radiusPx, win.width.toFloat(), win.height.toFloat())
         win.swap(pts)
     }
 
     /**
-     * Zoom mini viewfinder (preview only, never recorded): the 1x wide feed in a TOP-RIGHT inset with
-     * a live tracking box marking the zoomed region. Appears at >=15x. Upper-right keeps it clear of
-     * the 16:9 / front PiP mini, which sits middle-right above the zoom bar.
+     * Samsung-style zoom guide map (P2, Iter16), rendered into its OWN floating window (previewC) —
+     * never an inset in the main view, never recorded. Shows the GENUINE wide live scene (hardware
+     * pinned at min while active; digital zoom lives only in the primary) with a prominent yellow
+     * rectangle marking the EXACT primary crop. The rectangle is computed from the real sampler chain
+     * (GuideMap.effectiveCrop) so it shrinks with zoom and moves with the actual crop (pan + EIS), not
+     * a fabricated gyro offset. A visibility floor keeps it legible at 100x; a small center marker
+     * shows the precise aim point. No grid, no dominant crosshair. Rounded in GL with a transparent
+     * clear (alpha-0 corners reveal the main preview), so there are no black corners here (P3).
      */
-    private fun drawTracker(
-        prog: FrameProgram, win: WindowSurface, p: RenderParams,
-        fullAspect: Float, overscan: Float, guardInset: Float, shaderRot: Int, aspectRot: Int,
-    ) {
-        val margin = (win.width * 0.04f).toInt().coerceAtLeast(8)
-        val bw = (win.width * 0.30f).toInt()
-        val bh = (bw * p.sensorW.toFloat() / p.sensorH.toFloat()).toInt()   // fixed 3:4 inset (matches ZoomTrackerFrame)
-        val x = win.width - bw - margin                                   // top-right in GL coords
-        // Sit ~12% down from the surface top so the map clears the translucent top bar and stays well
-        // above the middle-right PiP mini.
-        val topMargin = (win.height * 0.12f).toInt().coerceAtLeast(margin)
-        val y = win.height - bh - topMargin
-        GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
-        GLES20.glScissor(x, y, bw, bh)
-        GLES20.glViewport(x, y, bw, bh)
-        // GENUINE wide (1x) feed: while the map is active the hardware zoom is pinned at min, so this
-        // same texture is the widest live view. Cover-fit to the inset (never distorted).
-        val overviewAspect = bw.toFloat() / bh.toFloat()
+    private fun drawGuideMap(win: WindowSurface, prog: FrameProgram, p: RenderParams, ts: Long) {
+        if (!win.makeCurrent()) return
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        GLES20.glViewport(0, 0, win.width, win.height)
+        val rounded = mapRadiusPx > 0f
+        if (rounded) GLES20.glClearColor(0f, 0f, 0f, 0f) else GLES20.glClearColor(0f, 0f, 0f, 1f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        val baked = Orientation.stHasBakedRotation(backMat)
+        val aspectRot = Orientation.aspectRotation(p.rotationPortrait, baked, p.rotationOffset)
+        val shaderRot = Orientation.appliedRotation(p.rotationPortrait, baked, p.rotationOffset)
+        val fullAspect = CropGeometry.screenAspect(TexTransform.FULL, p.sensorW, p.sensorH, aspectRot)
+        val overviewAspect = win.width.toFloat() / win.height.toFloat()
+        // Wide overview: full feed, no zoom/warp/pan, cover-fit to this window (never distorted).
         val (uvX, uvY) = CropGeometry.coverUvScale(fullAspect, overviewAspect)
-        val tex = TexTransform.build(backMat, TexTransform.FULL, p.rotationPortrait, 1f, 0f, 0f, 0f, p.mirror, 0f, p.rotationOffset, uvX, uvY)
-        prog.draw(backTex, tex, 1f / p.sensorW, 1f / p.sensorH, 0f, 0f, false, 0f)
-        // The yellow rectangle is the REAL effective primary crop, computed from the exact sampler
-        // chain (guard inset, digital zoom, EIS warp, roll, cover clip, overview cover-fit). It shrinks
-        // with zoom and MOVES with the actual framing shift — no centered 1/zoom box, no invented gyro
-        // position. A tiny pixel floor keeps it legible at 100x; the crosshair marks the true center.
+        val wide = TexTransform.build(backMat, TexTransform.FULL, p.rotationPortrait, 1f, 0f, 0f, 0f, p.mirror, 0f, p.rotationOffset, uvX, uvY)
+        prog.draw(backTex, wide, 1f / p.sensorW, 1f / p.sensorH, 0f, 0f, rounded, mapRadiusPx, win.width.toFloat(), win.height.toFloat())
+        // Effective primary crop, using the SAME parameters as drawCoverClip (incl. pan + EIS warp).
+        val guardInset = maxOf(p.eisInset, EisMath.EDGE_GUARD_INSET)
+        val overscan = EisMath.coverOverscan(p.eisDx, p.eisDy, p.rollDeg, fullAspect, guardInset)
+        val th = Math.toRadians(shaderRot.toDouble())
+        val pc = kotlin.math.cos(th).toFloat(); val ps = kotlin.math.sin(th).toFloat()
+        val warpX = p.eisDx + (pc * p.panX - ps * p.panY)
+        val warpY = p.eisDy + (ps * p.panX + pc * p.panY)
         val rect = com.twintake.camera.domain.GuideMap.effectiveCrop(
             p.sensorW, p.sensorH, shaderRot, aspectRot, p.glScale, guardInset,
-            p.eisDx, p.eisDy, p.rollDeg, p.mirror,
-            win.width.toFloat() / win.height.toFloat(), overscan, overviewAspect,
+            warpX, warpY, p.rollDeg, p.mirror, mainAspect, overscan, overviewAspect,
         )
-        val boxW = (bw * rect.w).toInt().coerceAtLeast(4)
-        val boxH = (bh * rect.h).toInt().coerceAtLeast(4)
-        val cxp = x + (rect.cx * bw).toInt()
-        val cyp = y + (rect.cy * bh).toInt()
-        val bx = cxp - boxW / 2
-        val by = cyp - boxH / 2
-        val t = (bw * 0.018f).toInt().coerceIn(3, 5)
+        // Pixel box with a visibility floor that PRESERVES aspect (the true crop is sub-pixel at 100x).
+        var boxW = rect.w * win.width
+        var boxH = rect.h * win.height
+        val minLong = win.width * 0.12f
+        val long = maxOf(boxW, boxH)
+        if (long < minLong && long > 0f) { val f = minLong / long; boxW *= f; boxH *= f }
+        val bw = boxW.toInt().coerceAtLeast(6)
+        val bh = boxH.toInt().coerceAtLeast(6)
+        val cxp = (rect.cx * win.width).toInt().coerceIn(bw / 2, win.width - bw / 2)
+        val cyp = (rect.cy * win.height).toInt().coerceIn(bh / 2, win.height - bh / 2)
+        val bx = cxp - bw / 2
+        val by = cyp - bh / 2
+        val t = (win.width * 0.022f).toInt().coerceIn(3, 7)   // bold, high-contrast border
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
-        // Dark halo just outside the yellow frame so the rectangle reads on BOTH bright and dark scenes.
-        val o = t
-        solidRect(prog, bx - o, by + boxH, boxW + 2 * o, o, 0f, 0f, 0f, 0.6f)
-        solidRect(prog, bx - o, by - o, boxW + 2 * o, o, 0f, 0f, 0f, 0.6f)
-        solidRect(prog, bx - o, by - o, o, boxH + 2 * o, 0f, 0f, 0f, 0.6f)
-        solidRect(prog, bx + boxW, by - o, o, boxH + 2 * o, 0f, 0f, 0f, 0.6f)
-        // Bright yellow frame (full alpha for a crisp, high-contrast edge).
-        solidRect(prog, bx, by + boxH - t, boxW, t, 1f, 0.95f, 0.20f, 1f)   // top
-        solidRect(prog, bx, by, boxW, t, 1f, 0.95f, 0.20f, 1f)               // bottom
-        solidRect(prog, bx, by, t, boxH, 1f, 0.95f, 0.20f, 1f)               // left
-        solidRect(prog, bx + boxW - t, by, t, boxH, 1f, 0.95f, 0.20f, 1f)    // right
-        // Center crosshair at the rectangle's (dynamic) center so the aim point is unmistakable.
-        val cx = cxp
-        val cy = cyp
-        val arm = (boxW * 0.30f).toInt().coerceAtLeast(6)
-        solidRect(prog, cx - arm / 2, cy - t / 2, arm, t, 1f, 0.95f, 0.20f, 1f)   // horizontal
-        solidRect(prog, cx - t / 2, cy - arm / 2, t, arm, 1f, 0.95f, 0.20f, 1f)   // vertical
+        // Dark outline just outside the yellow frame so it reads on bright AND dark scenes.
+        val o = (t * 0.8f).toInt().coerceAtLeast(2)
+        solidRect(prog, bx - o, by + bh, bw + 2 * o, o, 0f, 0f, 0f, 0.75f)
+        solidRect(prog, bx - o, by - o, bw + 2 * o, o, 0f, 0f, 0f, 0.75f)
+        solidRect(prog, bx - o, by - o, o, bh + 2 * o, 0f, 0f, 0f, 0.75f)
+        solidRect(prog, bx + bw, by - o, o, bh + 2 * o, 0f, 0f, 0f, 0.75f)
+        // Bright yellow frame.
+        solidRect(prog, bx, by + bh - t, bw, t, 1f, 0.92f, 0.10f, 1f)
+        solidRect(prog, bx, by, bw, t, 1f, 0.92f, 0.10f, 1f)
+        solidRect(prog, bx, by, t, bh, 1f, 0.92f, 0.10f, 1f)
+        solidRect(prog, bx + bw - t, by, t, bh, 1f, 0.92f, 0.10f, 1f)
+        // Small center target marker (precise aim point), with a dark halo for contrast.
+        val m = (t * 1.6f).toInt().coerceAtLeast(4)
+        solidRect(prog, cxp - m / 2 - 1, cyp - m / 2 - 1, m + 2, m + 2, 0f, 0f, 0f, 0.7f)
+        solidRect(prog, cxp - m / 2, cyp - m / 2, m, m, 1f, 0.92f, 0.10f, 1f)
         GLES20.glDisable(GLES20.GL_BLEND)
-        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        win.swap(ts)
     }
 
     private fun solidRect(prog: FrameProgram, x: Int, y: Int, w: Int, h: Int, r: Float, g: Float, b: Float, a: Float) {
@@ -390,7 +488,7 @@ class RenderThread {
         val latch = CountDownLatch(1)
         handler.post {
             try {
-                previewA?.release(); previewB?.release(); portrait?.release(); landscape?.release()
+                previewA?.release(); previewB?.release(); previewC?.release(); portrait?.release(); landscape?.release()
                 backSt?.setOnFrameAvailableListener(null)
                 backSt?.release(); backSurface?.release()
                 releaseFrontInternal()

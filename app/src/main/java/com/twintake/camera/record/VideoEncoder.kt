@@ -42,6 +42,16 @@ class VideoEncoder(
             // frame is therefore display-ready, so the MP4 rotation hint MUST be 0 — a non-zero value
             // would make players rotate the already-upright video a second time (sideways/upside-down).
             setInteger(MediaFormat.KEY_ROTATION, 0)
+            // LOW-LATENCY STARTUP (P1, Iter16): the first 4K keyframe can take seconds on a mid-range
+            // SoC; while it is produced the input BufferQueue fills and eglSwapBuffers blocks the GL
+            // thread, which then drops live camera frames (the "skipped opening"). Minimize encoder
+            // buffering / B-frame reordering so the first frame flows ASAP and fewer frames are lost.
+            setInteger(MediaFormat.KEY_PRIORITY, 0)                 // realtime priority
+            setInteger(MediaFormat.KEY_LATENCY, 1)                  // buffer at most ~1 frame
+            setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)             // no B-frame reorder delay (API 29+)
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                runCatching { setInteger(MediaFormat.KEY_LOW_LATENCY, 1) }
+            }
         }
         codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         inputSurface = codec.createInputSurface()

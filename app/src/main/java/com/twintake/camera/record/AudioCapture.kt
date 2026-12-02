@@ -32,6 +32,8 @@ class AudioCapture(
     private val tracks = mutableListOf<Int>()
     @Volatile private var running = false
     private var thread: Thread? = null
+    private var audioStartNs = 0L
+    private var firstAudioLogged = false
     var onError: ((String) -> Unit)? = null
 
     /** Returns true if capture started; false means record video-only (muxer must not wait for audio). */
@@ -77,6 +79,8 @@ class AudioCapture(
                 return false
             }
             running = true
+            audioStartNs = clockNs()
+            android.util.Log.i("TwinTakeRec", "audio start rate=$sampleRate chans=$channelCount startNs=$audioStartNs")
             thread = Thread({ loop(bufferSize) }, "TwinTake-Audio").apply { start() }
             true
         } catch (e: Exception) {
@@ -96,7 +100,13 @@ class AudioCapture(
             if (read <= 0) continue
             meter(samples, read)
             val pts = ptsUs(clockNs())
-            if (pts != null) encode(samples, read, pts)
+            if (pts != null) {
+                if (!firstAudioLogged) {
+                    firstAudioLogged = true
+                    android.util.Log.i("TwinTakeRec", "first audio ptsUs=$pts (vs video origin; lead-in trimmed by muxer if negative)")
+                }
+                encode(samples, read, pts)
+            }
             drain(false)
         }
         // Flush: queue EOS then drain to completion.

@@ -67,6 +67,16 @@ data class CameraUiState(
     val pipOffsetY: Float = 0f,
     // Independent Front/Back preview aspect assignment (P9); preview-only, recording unchanged.
     val frontBackAspect: com.twintake.camera.domain.FrontBackAspect = com.twintake.camera.domain.FrontBackAspect.BOTH_PORTRAIT,
+    // Zoom guide map (P2, Iter16): intentional crop pan (upright normalized), expanded size, and drag
+    // offset. Pan moves the real digital crop (WYSIWYG); position/size persist across orientation.
+    val guidePanX: Float = 0f,
+    val guidePanY: Float = 0f,
+    val guideExpanded: Boolean = false,
+    val guideOffsetX: Float = 0f,
+    val guideOffsetY: Float = 0f,
+    // Upright full-feed aspect (w/h) used to size the guide-map window so the overview shows the whole
+    // wide scene and tap->pan maps exactly. Updated on orientation/camera change (P2).
+    val guideMapAspect: Float = 0.75f,
     val quarterTurns: Int = 0,
     val sensorW: Int = 1920,
     val sensorH: Int = 1440,

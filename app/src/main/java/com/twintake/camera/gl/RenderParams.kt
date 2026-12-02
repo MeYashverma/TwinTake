@@ -29,4 +29,11 @@ data class RenderParams(
     // view). The rectangle is computed in the renderer from the REAL sampler chain (GuideMap), so no
     // fabricated center/size is published here — only whether the map is active.
     val trackerActive: Boolean = false,
+    // Target capture frame rate, used only for GL frame-drop estimation in diagnostics (P1).
+    val fps: Int = 30,
+    // Intentional digital-crop center offset in UPRIGHT normalized space (tap-to-recenter on the guide
+    // map, P2). Applied to BOTH preview and recording (WYSIWYG); clamped by the ViewModel so the crop
+    // never leaves the wide feed. 0 = centered. Distinct from the EIS warp (stabilization).
+    val panX: Float = 0f,
+    val panY: Float = 0f,
 )
