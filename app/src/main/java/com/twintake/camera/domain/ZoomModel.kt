@@ -1,0 +1,66 @@
+package com.twintake.camera.domain
+
+import kotlin.math.ln
+import kotlin.math.pow
+
+/**
+ * Zoom model: one continuous 0.5x..100x value split into a hardware part (CONTROL_ZOOM_RATIO,
+ * which also switches physical lenses on logical cameras) and a digital GL-crop part beyond the
+ * hardware maximum. Below API 30 hardwareMin/hardwareMax are both 1 (crop-region fallback).
+ */
+data class ZoomRange(val min: Float, val max: Float) {
+    init {
+        require(min > 0f && max >= min)
+    }
+
+    fun clamp(zoom: Float): Float = zoom.coerceIn(min, max)
+
+    /** Logarithmic dial: position 0..1 maps to min..max so equal drags feel equal. */
+    fun dialToZoom(position: Float): Float {
+        val p = position.coerceIn(0f, 1f)
+        return min * (max / min).toDouble().pow(p.toDouble()).toFloat()
+    }
+
+    fun zoomToDial(zoom: Float): Float {
+        val z = clamp(zoom)
+        if (max == min) return 0f
+        return (ln((z / min).toDouble()) / ln((max / min).toDouble())).toFloat()
+    }
+}
+
+data class ZoomSplit(val hardware: Float, val digital: Float) {
+    /** GL crop scale about the crop center (1 = no digital crop). */
+    val glCropScale: Float get() = 1f / digital
+}
+
+object ZoomModel {
+    const val MAX_ZOOM = 100f
+    const val PIP_TRACKER_THRESHOLD = 15f
+    const val ZOOM_LOCK_THRESHOLD = 50f
+    const val SHARPEN_THRESHOLD = 10f
+    val PRESETS = listOf(1f, 2f, 5f, 10f, 30f, 100f)
+
+    /**
+     * @param total user-facing zoom (dial range min..MAX_ZOOM)
+     * @param hardwareMin CONTROL_ZOOM_RATIO_RANGE lower bound (0.5 on ultrawide logical cameras)
+     * @param hardwareMax CONTROL_ZOOM_RATIO_RANGE upper bound (optical+digital the HAL offers)
+     */
+    fun split(total: Float, hardwareMin: Float, hardwareMax: Float): ZoomSplit {
+        val z = total.coerceIn(hardwareMin, MAX_ZOOM)
+        val hardware = z.coerceAtMost(hardwareMax).coerceAtLeast(hardwareMin)
+        val digital = (z / hardware).coerceAtLeast(1f)
+        return ZoomSplit(hardware, digital)
+    }
+
+    fun presetsFor(range: ZoomRange): List<Float> =
+        PRESETS.filter { it >= range.min && it <= range.max }
+
+    fun showPipTracker(total: Float): Boolean = total >= PIP_TRACKER_THRESHOLD
+    fun zoomLockActive(total: Float, enabled: Boolean): Boolean =
+        enabled && total >= ZOOM_LOCK_THRESHOLD
+    fun sharpenStrength(total: Float): Float = when {
+        total < SHARPEN_THRESHOLD -> 0f
+        total >= MAX_ZOOM -> 1f
+        else -> (total - SHARPEN_THRESHOLD) / (MAX_ZOOM - SHARPEN_THRESHOLD)
+    }
+}

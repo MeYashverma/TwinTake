@@ -1,0 +1,224 @@
+package com.twintake.camera.camera
+
+import android.content.Context
+import android.graphics.ImageFormat
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.params.StreamConfigurationMap
+import android.media.MediaCodecInfo
+import android.media.MediaCodecList
+import android.os.Build
+import android.util.Size
+import com.twintake.camera.domain.FormatCapabilities
+import kotlin.math.max
+
+/** Everything we need to know about one physical/logical camera before offering features. */
+data class LensCapabilities(
+    val id: String,
+    val front: Boolean,
+    val sensorOrientation: Int,
+    val sensorPixelSize: Size,          // active array, for crop math reference
+    val zoomMin: Float,
+    val zoomMax: Float,
+    val hasZoomRatio: Boolean,          // CONTROL_ZOOM_RATIO (API 30+)
+    val hasFlash: Boolean,
+    val hasOis: Boolean,
+    val hasVideoEis: Boolean,
+    val hasPreviewStabilization: Boolean,   // CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION (API 33+)
+    val hasManualSensor: Boolean,
+    val hasManualPostProcessing: Boolean,
+    val isoRange: IntRange,
+    val exposureRangeNs: LongRange,
+    val aeCompStep: Float,
+    val aeCompRange: IntRange,
+    val videoSizes: List<Size>,         // PRIVATE output sizes, largest first
+    val maxFpsBySize: Map<Size, Int>,
+    val aeFpsRanges: List<Pair<Int, Int>> = emptyList(),   // CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES
+) {
+    /**
+     * Pick the AE target FPS range that best LOCKS the requested frame rate so auto-exposure can't
+     * silently drop FPS mid-recording. Prefer an exact [target, target]; otherwise the range whose
+     * lower bound is highest (closest to a lock) while still reaching target.
+     */
+    fun bestFpsRange(target: Int): Pair<Int, Int> {
+        if (aeFpsRanges.isEmpty()) return target to target
+        aeFpsRanges.firstOrNull { it.first == target && it.second == target }?.let { return it }
+        val capable = aeFpsRanges.filter { it.first <= target && it.second >= target }
+        if (capable.isNotEmpty()) {
+            return capable.sortedWith(compareByDescending<Pair<Int, Int>> { it.first }.thenBy { it.second }).first()
+        }
+        return aeFpsRanges.maxByOrNull { it.second } ?: (target to target)
+    }
+}
+
+data class DeviceCapabilities(
+    val back: LensCapabilities?,
+    val front: LensCapabilities?,
+    val concurrentPair: Pair<String, String>?,   // (backId, frontId) if declared
+    val supportsHevc: Boolean,
+    val format: FormatCapabilities,
+) {
+    val hasConcurrent: Boolean get() = concurrentPair != null
+}
+
+/**
+ * Probes Camera2 characteristics + the encoder list once at startup. Every feature the UI offers
+ * is gated on this — we never present an option the phone can't deliver.
+ */
+object CapabilityProbe {
+
+    fun probe(context: Context): DeviceCapabilities {
+        val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        val ids = runCatching { manager.cameraIdList }.getOrDefault(emptyArray())
+        var back: LensCapabilities? = null
+        var front: LensCapabilities? = null
+        for (id in ids) {
+            val ch = runCatching { manager.getCameraCharacteristics(id) }.getOrNull() ?: continue
+            val facing = ch.get(CameraCharacteristics.LENS_FACING)
+            val lens = readLens(id, ch)
+            when (facing) {
+                CameraCharacteristics.LENS_FACING_BACK -> if (back == null || lens.zoomMax > back.zoomMax) back = lens
+                CameraCharacteristics.LENS_FACING_FRONT -> if (front == null) front = lens
+            }
+        }
+
+        val pair = findConcurrentPair(manager, back, front)
+        val enc = probeEncoders()
+        val streamCaps = back?.let { streamFpsCaps(it) } ?: FormatCapabilities()
+
+        val format = FormatCapabilities(
+            supports4k = enc.supports4k && streamCaps.supports4k,
+            supports4k60 = enc.supports4k60 && streamCaps.supports4k60,
+            supports1080p60 = enc.supports1080p60 && streamCaps.supports1080p60,
+            concurrentFrontBack = pair != null,
+            concurrentMaxFps = 30,
+        )
+        return DeviceCapabilities(back, front, pair, enc.hevc, format)
+    }
+
+    private fun readLens(id: String, ch: CameraCharacteristics): LensCapabilities {
+        val map = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+        val sizes = map?.getOutputSizes(ImageFormat.PRIVATE)?.sortedByDescending { it.width * it.height }
+            ?: emptyList()
+        val facing = ch.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT
+        val orientation = ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+        val active = ch.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE) ?: Size(4032, 3024)
+
+        val caps = ch.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: IntArray(0)
+        val manualSensor = caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR)
+        val manualPost = caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_POST_PROCESSING)
+
+        var zoomMin = 1f
+        var zoomMax = 1f
+        var hasZoomRatio = false
+        if (Build.VERSION.SDK_INT >= 30) {
+            val range = ch.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+            if (range != null) {
+                zoomMin = range.lower
+                zoomMax = range.upper
+                hasZoomRatio = true
+            }
+        }
+        if (!hasZoomRatio) {
+            // Crop-region digital zoom ceiling from the active array vs max crop.
+            val maxDigital = ch.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 1f
+            zoomMax = max(1f, maxDigital)
+        }
+
+        val ois = ch.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+            ?.contains(CameraCharacteristics.LENS_OPTICAL_STABILIZATION_MODE_ON) == true
+        val eisModes = ch.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES) ?: IntArray(0)
+        val eis = eisModes.contains(CameraCharacteristics.CONTROL_VIDEO_STABILIZATION_MODE_ON)
+        val previewStab = Build.VERSION.SDK_INT >= 33 &&
+            eisModes.contains(CameraCharacteristics.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION)
+        val flash = ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+
+        val iso = ch.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+        val exp = ch.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+        val step = ch.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)
+        val aeRange = ch.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
+        val aeFpsRanges = ch.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+            ?.map { it.lower to it.upper } ?: emptyList()
+
+        val fpsBySize = HashMap<Size, Int>()
+        for (s in sizes.take(12)) {
+            val minNs = runCatching { map?.getOutputMinFrameDuration(ImageFormat.PRIVATE, s) }.getOrNull() ?: 0L
+            fpsBySize[s] = if (minNs > 0) (1_000_000_000L / minNs).toInt().coerceAtMost(120) else 30
+        }
+
+        return LensCapabilities(
+            id = id, front = facing, sensorOrientation = orientation, sensorPixelSize = active,
+            zoomMin = zoomMin, zoomMax = zoomMax, hasZoomRatio = hasZoomRatio,
+            hasFlash = flash, hasOis = ois, hasVideoEis = eis, hasPreviewStabilization = previewStab,
+            hasManualSensor = manualSensor, hasManualPostProcessing = manualPost,
+            isoRange = (iso?.lower ?: 100)..(iso?.upper ?: 3200),
+            exposureRangeNs = (exp?.lower ?: 1_000L)..(exp?.upper ?: 1_000_000_000L),
+            aeCompStep = step?.toFloat() ?: (1f / 3f),
+            aeCompRange = (aeRange?.lower ?: -6)..(aeRange?.upper ?: 6),
+            videoSizes = sizes, maxFpsBySize = fpsBySize, aeFpsRanges = aeFpsRanges,
+        )
+    }
+
+    private fun findConcurrentPair(
+        manager: CameraManager,
+        back: LensCapabilities?,
+        front: LensCapabilities?,
+    ): Pair<String, String>? {
+        if (Build.VERSION.SDK_INT < 30 || back == null || front == null) return null
+        val sets = runCatching { manager.concurrentCameraIds }.getOrNull() ?: return null
+        for (set in sets) {
+            if (set.contains(back.id) && set.contains(front.id)) return back.id to front.id
+        }
+        return null
+    }
+
+    private data class EncoderCaps(val hevc: Boolean, val supports4k: Boolean, val supports4k60: Boolean, val supports1080p60: Boolean)
+
+    private fun probeEncoders(): EncoderCaps {
+        val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+        var hevc = false
+        var uhd = false
+        var uhd60 = false
+        var hd60 = false
+        for (info in list.codecInfos) {
+            if (!info.isEncoder) continue
+            for (type in info.supportedTypes) {
+                val isHevc = type.equals("video/hevc", true)
+                val isAvc = type.equals("video/avc", true)
+                if (!isHevc && !isAvc) continue
+                val vc = runCatching { info.getCapabilitiesForType(type).videoCapabilities }.getOrNull() ?: continue
+                if (vc.areSizeAndRateSupported(3840, 2160, 30.0)) { uhd = true; if (isHevc) hevc = true }
+                if (vc.areSizeAndRateSupported(3840, 2160, 60.0)) { uhd60 = true; if (isHevc) hevc = true }
+                if (vc.areSizeAndRateSupported(1920, 1080, 60.0)) hd60 = true
+            }
+        }
+        return EncoderCaps(hevc, uhd, uhd60, hd60)
+    }
+
+    private fun streamFpsCaps(lens: LensCapabilities): FormatCapabilities {
+        // The camera must deliver a stream large enough for the crops at the target fps.
+        fun sizeAtLeast(w: Int, h: Int): Size? =
+            lens.videoSizes.firstOrNull { it.width >= w && it.height >= h }
+        val uhdSize = sizeAtLeast(3840, 2160)
+        val hdSize = sizeAtLeast(1920, 1080)
+        fun fpsAt(s: Size?): Int = s?.let { lens.maxFpsBySize[it] } ?: 0
+        return FormatCapabilities(
+            supports4k = uhdSize != null && fpsAt(uhdSize) >= 30,
+            supports4k60 = uhdSize != null && fpsAt(uhdSize) >= 60,
+            supports1080p60 = hdSize != null && fpsAt(hdSize) >= 60,
+        )
+    }
+
+    /** Pick the camera stream size that feeds the GL pipeline for the chosen outputs. */
+    fun chooseStreamSize(lens: LensCapabilities, need4k: Boolean, fps: Int): Size {
+        val target = if (need4k) 3840 to 2880 else 1920 to 1440
+        // The crop math assumes a landscape sensor buffer (width >= height). Prefer landscape
+        // sizes so a device that also lists portrait orientations can't feed a rotated buffer.
+        val landscape = lens.videoSizes.filter { it.width >= it.height }
+        val pool = landscape.ifEmpty { lens.videoSizes }
+        // Prefer a 4:3-ish stream big enough for full-height portrait + full-width landscape.
+        val candidates = pool.filter { it.width >= target.first && it.height >= target.second }
+        val byFps = candidates.filter { (lens.maxFpsBySize[it] ?: 30) >= fps }
+        return (byFps.ifEmpty { candidates }.ifEmpty { pool }).firstOrNull() ?: Size(1920, 1080)
+    }
+}

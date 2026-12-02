@@ -1,0 +1,287 @@
+# Napkin Runbook
+
+## Curation Rules
+- Re-prioritize on every read.
+- Keep recurring, high-value notes only.
+- Max 10 items per category.
+- Each item includes date + "Do instead".
+
+## Execution & Validation (Highest Priority)
+1. **[2026-12-01] No Android SDK/Gradle/Maven in sandbox** (only github/npm/PyPI hosts).
+   Do instead: verify domain logic with local toolchain (`/tmp/jdktest/.../java` + Kotlin compiler
+   from `/tmp/kjup/.../kotlin-jupyter-kernel-*-all.jar`, stdlib alongside, `-no-stdlib -no-reflect`);
+   compile framework code against `/tmp/androidjar/android-35.jar`; run full build+tests on CI
+   (`gh run watch`) and iterate on failures. Never claim a local APK build.
+2. **[2026-12-01] Compose code cannot compile locally** (androidx artifacts unreachable).
+   Do instead: keep Compose UI thin, push logic into `domain/` (pure, locally testable), let CI
+   compile the UI. **CI logs/artifacts are on blocked hosts** (`gh run view --log-failed` and
+   `gh run download` both EOF). Read errors via check-run ANNOTATIONS instead: the workflow emits
+   `::error`/`::notice` lines; fetch with `gh api repos/MeYashverma/TwinTake/check-runs/<jobId>/annotations`
+   (jobId == check_run id from `.../actions/runs/<runId>/jobs`). Helper: `/tmp/harness/ci_errors.sh <runId>`.
+3. **[2026-12-01] Toolchain jars live in /tmp (not persisted).**
+   Do instead: if missing after sandbox reset, re-fetch: `pip download jdk4py kotlin-jupyter-kernel
+   --no-deps`, unzip both wheels, `gh api repos/Reginer/aosp-android-jar/contents/android-35/android.jar
+   -H 'Accept: application/vnd.github.raw'`. NOTE the kotlin jars path can be `/tmp/kjup/run_kotlin_kernel/jars/`
+   OR `/tmp/kjup/kj/run_kotlin_kernel/jars/` — `find /tmp/kjup -name kotlin-stdlib*.jar` to locate.
+   Rebuild /tmp/harness scripts (JunitStub.kt, Runner.kt, run_domain_tests.sh, compile_framework.sh,
+   ci_errors.sh) — they are NOT persisted either. Setup ~2 min.
+4. **[2026-12-02] Sandbox reset can revert git HEAD to base commit d20122c while working-tree files
+   persist (all show untracked).** Do instead: `git fetch origin <branch>`, then `git reset <remoteHead>`
+   (mixed) to move the branch pointer forward to the remote; the working tree then diffs as ONLY the
+   new session edits. Verify with `git diff --stat` before committing. Never re-clone or delete .git.
+
+## On-Device Fixes & Viewfinder (2026-12-01 iteration)
+1. **[2026-12-01] SAVE BUG ROOT CAUSE: encoder input surfaces were attached BEFORE
+   `DualRecorder.start()` created the encoders → surfaces null → GL never drew to encoders →
+   muxers never started → empty/missing files.** Do instead: in `CameraViewModel.startRecording`,
+   call `rec.start()` FIRST, then `render.setEncoderSurfaces(rec.portraitSurface, rec.landscapeSurface)`,
+   then `render.clock = rec`. `VideoEncoder.inputSurface` is created synchronously in `init`.
+2. **[2026-12-01] Rotation math is CORRECT for standard Camera2** (rear sensorOrientation 90 →
+   TexTransform 90° clockwise → upright; verified by hand + ST-flip composition). On-device 90°
+   offset = device-specific HAL pre-rotation. Do instead: use the user calibration
+   `AppSettings.rotationOffset` (Settings → Preview & video rotation: Auto/+90/+180/+270), applied
+   in the ticker to BOTH preview and recordings. Don't "fix" TexTransform sign blindly.
+3. **[2026-12-02] Viewfinder history.** Batch 3 made Single Lens ONE full-screen raw-sensor viewfinder
+   with crop guides and reserved split for Front/Back. **[SUPERSEDED by Iteration 4]** The user now
+   wants BOTH PiP and Split layouts in BOTH modes via a Layout Switcher. `previewFullScreen` /
+   `drawFullScreen` / `FullSensorGuides` are removed/unused; GL now draws each output's exact crop into
+   each surface and Compose shapes the layout. Do NOT re-introduce the full-screen-only rule.
+4. **[2026-12-01] Front/Back = TWO separate 9:16 files** (back→portrait encoder, front→landscape
+   encoder sized portrait via `DualRecorder(frontBack=true)`), NOT a PiP composite.
+   `FormatSelection` forces landscape=HD in FRONT_BACK so both always record. Review labels
+   Back/Front via `ReviewPayload.frontBack`. PiP composite + `pipCorner` removed.
+5. **[2026-12-01] landscapeRes OFF persistence bug FIXED**: decode used `?: HD` which conflated
+   stored "OFF" (→null) with absent key. Do instead: `when(raw){null->HD; "OFF"->null; else->valueOf}`.
+
+## Iteration 3 — device bug batch (2026-12-02), CI 46813476354 green, 81 tests
+1. **Orientation**: rotation = SENSOR_ORIENTATION + LENS_FACING + Display.getRotation() (ViewModel
+   `displayRotationDeg()` via WindowManager.defaultDisplay). Front mirror + independent front/back
+   transforms. Calibration `rotationOffset` kept as fallback. Tests in OrientationTest.
+   **[SUPERSEDED by Iteration 4]** The batch-3 `stRotationDegrees` + *subtraction* approach produced a
+   180° upside-down preview on the user's phone (wrong sign). Do NOT reintroduce subtraction — see the
+   baked-rotation detector below.
+2. **Manual controls = compact tab bar** (`ManualDrawer`, enum ManualTab EV/Temp/Tint/ISO/Shutter/Blur,
+   one active DialSlider + Reset). Wiring already correct: updateManual → engine.setManual → applyManual
+   sets CONTROL_AE_EXPOSURE_COMPENSATION / SENSOR_SENSITIVITY / SENSOR_EXPOSURE_TIME / COLOR_CORRECTION_GAINS
+   + setRepeatingRequest; blur → shader. Don't rewrite the wiring, it works.
+3. **Thermal thresholds**: banner >= SEVERE only; fallback >= CRITICAL; safe-stop >= EMERGENCY.
+   NONE/LIGHT/MODERATE silent (fixes cold-launch nag). `ThermalMonitor` companion; ViewModel.onThermal
+   uses message()/needsFallback()/needsSafeStop() so it propagates automatically.
+4. **Zoom mini viewfinder at >=15x** (ZoomModel.showPipTracker changed > to >=). `RenderThread.drawTracker`
+   draws the 1x wide feed (FULL crop, glScale=1, no EIS) in a top-left inset + amber tracking box via
+   `FrameProgram.drawSolid` (uSolid/uSolidColor shader branch). trackerZoomFraction = 1/zoom.
+5. **Stabilization at 4K60**: prefer CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION (API33+,
+   `hasPreviewStabilization`), else ON, else OIS; set as SessionConfiguration.setSessionParameters.
+   AOSP: hardware EIS only guaranteed <=1080p30, may report OFF at 4K60 → gyro EIS crop carries it.
+   EIS headroom: `RenderParams.eisInset` = EisMath.margin, `TexTransform` insets crop so warp/roll never
+   exposes black edges. Applied to recordings (drawBack), NOT the raw full-screen preview.
+
+## Iteration 4 — orientation/lifecycle/ContentCam layouts (2026-12-02), CI 46818128596 green, 81 tests
+1. **Orientation FIX (180° upside-down)**: read `getTransformMatrix` FIRST. `Orientation.stHasBakedRotation(st)`
+   = offDiag(max|st[1]|,|st[4]|) > diag(max|st[0]|,|st[5]|) && offDiag>=0.5 (pure flip/scale is diagonal;
+   baked 90/270 makes off-diagonals dominate). `appliedRotation(desired,baked,calibration)` =
+   norm((baked?0:desired)+calibration). NO subtraction, NO stacking SENSOR_ORIENTATION on a baked matrix,
+   NO manual `1-v` (ST supplies the Y-flip; quad UVs standard 0..1). `TexTransform.build(...,calibration)`
+   uses it. MP4: GL bakes upright pixels → `VideoEncoder` sets `KEY_ROTATION=0` explicitly. Don't revert.
+2. **GL contract**: RenderThread always draws the EXACT output crop filling each surface; Compose shapes
+   surfaces to output aspect + decides layout. `setPreviewSurfaces(a,b)` (a=portrait/back, b=landscape
+   (Single) or front (Front/Back)). previewB is NOT gated by landscapeEnabled (mini always shows).
+   `RenderParams.rotationOffset` + `previewSwapped` (tracker rides the main surface). Encoders gated by
+   FrameClock.pts; EIS inset on recordings only.
+3. **Camera2 lifecycle**: open/close serialized on camera thread under `synchronized(lock)` + `isClosing`.
+   `repeat()` guards every setRepeatingRequest with isClosing/session-null + try/catch
+   (IllegalStateException|CameraAccessException) → sets `needsReopen`, no error spam. onDisconnected/
+   onError → `releaseDeviceLocked` + needsReopen. VM `onActivityResume`/`onActivityPause` (LifecycleEventObserver
+   in CameraScreen + onDispose close); re-open only if `closedByPause || engine.needsReopen` (never race
+   the initial open). `appInForeground` idles the ticker when backgrounded.
+4. **Thermal cold-launch**: VM `thermalGraceUntilMs = now+8000`; onThermal suppresses banner during grace
+   (safety fallbacks still act). Thresholds unchanged (SEVERE/CRITICAL/EMERGENCY).
+5. **ContentCam layouts**: `PreviewLayout{PIP,SPLIT}` in CameraUiState; VM `toggleLayout`. Layout Switcher
+   in BottomControls right of Record, before Projects (VideoLibrary). Yellow AE/AF LOCK badge at viewfinder
+   top; tap-and-hold toggles. TimeFormat.storageDuration → "20h 23 min". FullSensorGuides defined but UNUSED.
+   **[SUPERSEDED by Iteration 5]** The batch-4 `previewSwapped`/`swapPreview` "3rd mode" and the
+   per-layout MainPreview/PipMini/SplitPanels (which recreated SurfaceViews on toggle → black frames) are
+   removed. See Iteration 5 for the persistent-surface 2-mode design.
+
+## Iteration 5 — rendering/layouts/stabilization (2026-12-02), CI 46822871022 green, 86 tests
+1. **Center-crop (no stretch)**: `CropGeometry.coverToAspect(crop,sensorW,sensorH,rotation,surfaceW,surfaceH)`
+   shrinks the longer output axis about the crop center so the sampled region's screen aspect == surface
+   aspect. `RenderThread.drawBack/drawFront` apply it to EVERY feed (previews + encoders, back + front)
+   before TexTransform. Use `rotation + rotationOffset` for the swap test. No-op when aspects already match.
+2. **Zero-black layout toggle**: the two preview SurfaceViews are PERSISTENT (always composed in
+   `PreviewStage`); PiP<->Split only changes their Geo (offset/size). `attachPreviewA/B` skip if the same
+   Surface object; `RenderThread.setPreviewSurfaces` tracks previewASurface/previewBSurface and only
+   recreates an EGL window on a genuinely new Surface. WindowSurface.makeCurrent re-queries EGL size each
+   frame. Camera2 session is NEVER touched on toggle. Stage rect measured via onGloballyPositioned +
+   boundsInRoot on the HUD center spacer; geometry helpers containGeo/miniGeo/stackedGeo/sideBySideGeo (px).
+3. **Exactly 2 modes**: removed previewSwapped/swapPreview. PiP expand icon (OpenInFull) → toggleLayout
+   (Mode1<->Mode2), NOT re-center. Single PiP mini default middle-right of stage, draggable (clamped).
+   Single Split stacked 9:16/16:9; Front/Back Split side-by-side. Mini uses setZOrderMediaOverlay(true).
+4. **Zoom bar**: `ZoomBar` (ZoomControls.kt) — remaining-time Text ABOVE pills; ruler (DialSlider) in
+   AnimatedVisibility, auto-show on any state.zoom change (LaunchedEffect(state.zoom), skip first), hide
+   2s after last change. Added `androidx.compose.animation:animation` dependency. Tracker moved to
+   upper-right (x=width-bw-margin, topMargin=12% height) so it clears the top bar + middle-right PiP.
+5. **Gyro EIS**: GyroStabilizer subscribes TYPE_GYROSCOPE FASTEST + ROTATION_VECTOR FASTEST. Warp dx/dy from
+   rotation-vector low-pass (correct sign, drift-free); gyro roll for high-freq roll. Rate-independent
+   alpha = EisMath.alphaForDt(dt, timeConstantSeconds(zoom,zoomLock,ultra)); damping grows with zoom + ultra.
+   Applied to preview AND recordings (shared RenderParams eisDx/eisDy/eisInset/rollDeg). `ultraStabilization`
+   AppSettings + Settings toggle. Don't switch dx/dy to raw integrated gyro yaw/pitch (sign inverts with tilt).
+6. **Hardware stab + FPS lock**: applyStabilization = PREVIEW_STABILIZATION(API33+) > video ON (+OIS if
+   hasOis) > OIS. `LensCapabilities.aeFpsRanges` + `bestFpsRange(target)` (prefer [fps,fps]); CameraEngine.lockFps
+   uses it instead of Range(fps,fps). GL paced by onFrameAvailable + eglPresentationTime = ST timestamp
+   (preview) / clock-mapped PTS (encoder).
+
+## Iteration 6 — launch-crash fix (2026-12-01), CI 46827430050, 86 tests, commit b7239ea
+Crash ~1s after launch at camera preview + GL init. Root cause: uncaught `check()` IllegalStateException
+in WindowSurface/EglCore when Compose SurfaceViews settle/recreate (window creation was outside try/catch
+on the GL thread) + `updateTexImage()` running with a destroyed preview window still current (native crash).
+1. **GL never throws**: WindowSurface ctor yields EGL_NO_SURFACE if !surface.isValid; `isValid` = EGL window
+   alive && surface.isValid; `makeCurrent():Boolean` (re-query dims, >0 required); `swap` try/catch; release
+   runCatching. EglCore.createWindowSurface returns EGL_NO_SURFACE (no check); makeCurrent():Boolean;
+   `makePbufferCurrent()`. RenderThread `safeWindow()` at EVERY window-creation site; drawBack/drawFront
+   `if(!win.makeCurrent()) return`; drawFrame makes pbuffer current BEFORE updateTexImage (back+front
+   runCatching) and restores pbuffer in finally. Single EGLContext + one input ST/camera, sequential outputs.
+2. **Camera2 guards**: open() whole body try/catch -> onError + needsReopen; lockFps early-return if
+   aeFpsRanges empty + runCatching; applyStabilization sets ONLY advertised values (canEis=hasVideoEis||
+   hasPreviewStabilization; hasOis) inside try/catch -> template defaults. OFF writes VIDEO_OFF only if
+   canEis, OIS_OFF only if hasOis. ON: PREVIEW_STAB(API33+) > VIDEO_ON(+OIS_ON iff hasOis) > OIS_ON alone.
+3. **Gyro/permissions**: gyro+RV on dedicated TwinTake-Gyro HandlerThread (not main), warp @Volatile,
+   null-sensor ?.let. CameraEngine.open checks CAMERA; CameraViewModel.openCamera hard-gates CAMERA+RECORD_AUDIO.
+   render.start() is a permission-free pbuffer warm-up inside try/catch (can't crash).
+4. **Crash catcher**: TwinTakeApp.onCreate installs Thread.setDefaultUncaughtExceptionHandler FIRST ->
+   filesDir/last_crash.txt (trace+device+version), delegates to system handler; probeCapabilities wrapped.
+   MainActivity next-launch AlertDialog (scrollable monospace) + Copy; camera init HELD until dismissed
+   (file deleted on dismiss) so it can't re-crash before the user copies the trace.
+- **Don't reintroduce**: `check()`/throw in WindowSurface/EglCore window paths; window creation outside
+  try/catch on GL thread; leaving a preview window current between frames; hardcoded FPS/stab values.
+7. **[2026-12-01] Gyro SecurityException follow-up (commit 32962fa, CI 46829025580)** — crash dialog caught
+   `registerListener(SENSOR_DELAY_FASTEST)` throwing SecurityException: API 31+ needs
+   `HIGH_SAMPLING_RATE_SENSORS` (normal/install-time) for >200 Hz. Manifest now declares it;
+   `GyroStabilizer.registerSafe()` try FASTEST -> catch SecurityException -> SENSOR_DELAY_GAME (~50 Hz,
+   runCatching-wrapped) so start() can never throw into openCamera(). alphaForDt is rate-independent, so
+   GAME-rate EIS still works. Never register FASTEST without the permission + fallback.
+
+## Iteration 7 — 16:9 squash / reticle / gyro verify / HUD (2026-12-01), CI 46832604590, 93 tests, commit 58ef0e7
+1. **Exact center-crop UV (never stretch)**: `CropGeometry.coverUvScale(inputAspect,outputAspect)` ->
+   in<out: (1, in/out) crop top/bottom; in>out: (out/in, 1) crop left/right; about UV 0.5.
+   `CropGeometry.screenAspect(crop,sW,sH,rot)` = screen aspect after rotation (90/270 swap).
+   `Orientation.aspectRotation(desired,stHasBaked,cal)` = shader rot + (baked?90:0) so swap parity matches
+   the ACTUAL on-screen orientation (fixes pre-rotating-HAL squash). `TexTransform.build(...,uvScaleX,uvScaleY)`
+   prepends screen-space scale-about-0.5 to the quad (before rot/zoom/EIS/ST). drawBack/drawFront/tracker
+   compute per viewport. REPLACED coverToAspect in render path (fn+tests kept). Invariant: in*sx/sy==out.
+2. **Zoom reticle**: drawTracker now crisp YELLOW (1,0.92,0.20,1) rect, size = bw*(1/zoom) (smaller at 100x
+   than 15x, min 6px), 2-4px edges + center dot. solidRect now takes r,g,b,a. Wide feed cover-fit to inset.
+3. **Gyro EIS VERIFIED wired**: ticker(16ms) reads gyro.warp -> RenderParams.eisDx/eisDy/rollDeg + eisInset
+   (EisMath.margin 12% base / 20% horizon-zoom) -> TexTransform crop.inset + translate + roll. Hardware
+   CONTROL_VIDEO_STABILIZATION_MODE / LENS_OPTICAL_STABILIZATION_MODE on CaptureRequest in parallel. No change.
+4. **HUD**: ZoomBar storage label `.padding(vertical=8.dp)` + maxLines=1/softWrap=false (never wraps into
+   pills). miniGeo defY = stage.top + (stageH-h)*0.40 (raised above center, clears 30x/100x pills).
+- **Don't reintroduce**: mapping a feed 1:1 into a mismatched-aspect viewport; coverToAspect with the
+  requested (not effective) rotation; amber tracker; multi-line storage label overlapping pills.
+
+## Iteration 8 — 16:9 squash FINAL + smoother EIS (2026-12-01), CI 46836865749, 94 tests, commit 1fbd59e
+1. **16:9 bulletproof**: batches 5/7 failed because landscapeCrop is nominally 16:9 so the aspect
+   correction was a no-op — distortion was INSIDE the sensor-crop+rotation+ST interaction (HAL-specific).
+   FIX: landscape preview AND encoder now draw `TexTransform.FULL` with `p.rotationPortrait` (the SAME
+   proven-correct upright path as the 9:16 main); drawBack's coverUvScale center-crops it to 16:9 in SCREEN
+   space. No sensor-space ambiguity left; keeps wide landscape FOV (full sensor height horizontal); 1:1
+   proportions guaranteed; WYSIWYG recording. Don't go back to landscapeCrop for the 16:9 render path.
+2. **Smoother EIS**: warp=(smooth-current) carries raw `current` sensor noise as jitter. Added render-side
+   low-pass of dx/dy/roll in ticker (EisMath.OUTPUT_SMOOTH_TAU=0.05s, alphaForDt at 16ms) — removes jitter,
+   NO steady-state pan latency (constant offset passes through). Raised gyro timeConstantSeconds ~20%
+   (base 0.26->0.32, tiers up). smoothWarpDx/Dy/Roll member state in VM. levelRollDeg still raw warp.
+- **Don't reintroduce**: aspect-from-rotation prediction as the sole 16:9 fix; raw unsmoothed warp to GL.
+
+## Iteration 9 — 16:9 viewport-clip FINAL + visible reticle (2026-12-01), CI 46840382398, 94 tests, commit 5e97d8a
+1. **16:9 viewport-clip (guaranteed)**: square-grid test proved aspect-computation (batches 5/7/8) kept
+   mismatching the device (full vertical height squeezed). NEW `RenderThread.drawLandscapeCrop`: render the
+   EXACT 9:16 main content (portraitCrop + rotationPortrait + same zoom/EIS, uvScale=1) into a 9:16 VIRTUAL
+   viewport (vw=win.width, vh=vw*16/9 >= win.height, vy=(win.height-vh)/2 negative) -> GL clips to the
+   surface, leaving the center horizontal band = true top/bottom crop. Virtual viewport aspect == the
+   aspect the main provably renders squares into, so squares stay square on ANY HAL. No aspect math /
+   rotation parity / UV scale. Used for 16:9 preview mini + Split box + encoder (WYSIWYG). 16:9 now shares
+   portrait horizontal framing (narrower than old full-sensor landscape FOV) — traded for correctness.
+2. **Visible reticle 30x-100x**: literal 1/zoom box was a few px (invisible). Now frac=(0.6/sqrt(zoom))
+   .coerceIn(0.07,0.40), boxW/H >= 20px, edges 3-5px, bright yellow (1,0.95,0.2) + center crosshair.
+   Shrinks with zoom but always visible. drawTracker.
+- **Don't reintroduce**: aspect-from-rotation/coverUvScale as the 16:9 crop mechanism; literal 1/zoom reticle.
+
+## Iteration 10 — wider 16:9 FOV + larger Split top (2026-12-01), CI 46844284642, 95 tests, commit 86c0c21
+Proportions confirmed fixed (batch 9 viewport-clip). Framing tweaks only:
+1. **Wider 16:9**: drawLandscapeCrop now renders FULL sensor frame upright (wide horizontal FOV, more
+   left/right, ContentCam) instead of portraitCrop. Same viewport-clip: virtual viewport aspect =
+   screenAspect(FULL, sensorW, sensorH, aspectRot) (reliable — 9:16 main confirms rotation). General cover:
+   if fullAspect<windowAspect -> vw=win.width,vh=vw/fullAspect (crop top/bottom); else vh=win.height,
+   vw=vh*fullAspect (crop left/right); center vx/vy; GL clips. Undistorted, wider FOV. 9:16 keeps tall
+   framing. WYSIWYG encoder. EIS inset still reserves ~12% edge.
+2. **Split top larger**: stackedGeo = full-width 16:9 bottom (botCap=availH*0.38) + 9:16 top fills ALL
+   remaining height (topH=availH-botH, topW=topH*9/16 clamp stageW). Taller top, no empty space.
+- **Don't reintroduce**: cropping 16:9 from inside the 9:16 width (zoomed-in look); top=0.60 fixed fraction.
+
+## Iteration 11 — no squeeze either view + hardware-first stab (2026-12-01), CI 46848620422, 96 tests, commit 3a392ab
+1. **Unified drawCoverClip** for 9:16 main/encoder AND 16:9 mini/Split/encoder (removed drawBack/UV-scale).
+   FULL upright frame -> virtual viewport matched to screenAspect(FULL,aspectRot) -> GL clips overflow.
+   Window aspect decides crop: 9:16 (narrower) crops LEFT/RIGHT (full tall vertical, never squeezes wide
+   feed sideways); 16:9 (wider) crops TOP/BOTTOM (full wide horizontal). Squares true in BOTH. Overflow
+   clip keeps EIS edges outside window -> no black corners. tracker param draws on main only.
+2. **Hardware-first stabilization**: new AppSettings.softwareEis (default false, key software_eis) +
+   Settings SwitchRow. VM ticker: hwEis = lens.hasVideoEis||hasPreviewStabilization; useSoftwareEis =
+   stabilization && gyro.available && (softwareEis || !hwEis). gyro.enabled=useSoftwareEis; warp targets
+   0 when hardware-only; eisInset 0 then. Hardware VIDEO/OIS still follows master stabilization toggle.
+   Default = hardware OIS+EIS only (rock-steady, no custom-gyro jitter/fighting/black-corner roll).
+   Software gyro is opt-in or auto-fallback when no hw EIS. OUTPUT_SMOOTH_TAU low-pass kept for software.
+- **Don't reintroduce**: drawBack/coverUvScale for back outputs; custom gyro warp on by default alongside
+  hardware EIS; 9:16 squeezing the wide feed instead of left/right crop.
+
+## Iteration 12 — edge-to-edge 16:9 mini + no black under stab (2026-12-02), CI 46853386252, 99 tests, commit 3fa9d8c
+- User confirmed batch-11 proportions + wider 16:9 = ContentCam parity. Remaining: black LEFT strip on
+  16:9 PiP mini + black borders/corners when stab/horizon moves frame.
+- Root cause: cover-clip viewport overflows ONE axis only; 16:9's horizontal axis exact (0 headroom) so
+  eisDx/roll expose cleared black left/corners; full-width 16:9 also samples sensor optical-black border
+  cols; horizon roll fixed ±15 exceeded 0.20 margin capacity (~11.3°). PiP corner=0.dp so wedges were GL
+  roll, NOT the PreviewFrame rounded mask.
+- Fix drawCoverClip: guardInset=max(eisInset, EisMath.EDGE_GUARD_INSET=0.10) hides sensor borders + keeps
+  warp inside active array; uniform viewport overscan EisMath.coverOverscan(dx,dy,roll,aspect,inset)
+  =(1+2*exposure) on BOTH axes so exact axis headroom >= warp+roll sweep; at rest exposure=0.01 -> ~1.02
+  (wide FOV preserved). Uniform scale keeps 1:1. Encoders same path (WYSIWYG).
+- Fix GyroStabilizer.publish: rollCap=EisMath.rollCapacityDeg(margin)=min(15, maxRotationForMargin(margin));
+  coerce roll to ±rollCap (both horizon + gyro branches).
+- +3 EisMath tests = 99. Don't reintroduce: fixed ±15 roll ignoring margin; cover-clip with 0 headroom on
+  exact axis; sampling FULL width without border guard.
+
+## Domain Behavior Guardrails
+1. **[2026-12-01] Dual-format crop rule (ContentCam parity)**: portrait = full sensor height,
+   width=height×9/16; landscape = full sensor width, height=width×9/16. Neither is a crop of the
+   other. Do instead: use `domain/CropGeometry.kt`, never derive one format from the other.
+2. **[2026-12-01] Never offer unsupported hardware combos.** Do instead: resolve every requested
+   format/fps/lens-mode through `domain/FormatSelection.kt` against probed capabilities; disable
+   with a one-line reason banner (concurrent needs API 30 + declared pair; 4K60 needs encoder +
+   stream support).
+3. **[2026-12-01] Overlays (grid/crosshair/level/framing guides/teleprompter) are Compose-only,
+   never drawn into encoder surfaces.** Do instead: GL draws only camera content + creative
+   effects (blur/sharpen/PiP composite); guides live in `ui/camera/components/Overlays.kt`.
+4. **[2026-12-01] One GL thread owns the EGL context; encoders drain on separate threads;
+   muxers are synchronized.** Do instead: follow `gl/RenderThread.kt` ownership; never call
+   MediaCodec from the GL thread except `signalEndOfInputStream` via recorder API.
+5. **[2026-12-01] Timestamps: t0 = first camera frame (CLOCK_MONOTONIC); audio PTS from
+   AudioRecord clock − t0 − pausedDuration; timelapse = synthetic PTS, no audio.**
+   Do instead: route all PTS math through `record/DualRecorder.kt` helpers; test in domain.
+
+## Architecture Conventions
+1. **[2026-12-01] Single `:app` module, manual DI (`AppContainer`), no Hilt/nav/ExoPlayer.**
+   Do instead: add code under `com.twintake.camera.{domain,camera,gl,record,data,ui}`; keep
+   Android-free logic in `domain/` with JUnit tests in `app/src/test/`.
+2. **[2026-12-01] minSdk 29 / target+compile 35; API 30 features guarded (`Build.VERSION`).**
+   Do instead: zoom ratio + concurrent cameras behind SDK checks with crop-region / single-lens
+   fallbacks.
+3. **[2026-12-01] Known limits get `shortcut:` comments** (ponytail). Do instead: mark
+   approximations (radial blur ≠ depth blur, sharpen ≠ true SR, no MP4 crash-finalize) and list
+   them in docs/ARCHITECTURE.md §Limitations.
+
+## User Directives
+1. **[2026-12-01] Full feature spec is the contract** (dual record, 100x zoom + PiP tracker,
+   manual dials, pro HUD, thermal, review+trim, settings list). Do instead: implement all of it;
+   where hardware can't deliver, degrade gracefully with explanation — never fake data.
+2. **[2026-12-01] Research before code; maintain memory; final report.** Do instead: keep
+   docs/RESEARCH.md + docs/ARCHITECTURE.md current; end delivery with findings/decisions/tests/
+   limits report.

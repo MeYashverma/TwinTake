@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TwinTake mark: a 9:16 frame and a 16:9 frame sharing one sensor, one record dot. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M30,30 h20 a4,4 0 0 1 4,4 v40 a4,4 0 0 1 -4,4 h-20 a4,4 0 0 1 -4,-4 v-40 a4,4 0 0 1 4,-4 z M30,34 v40 h20 v-40 z"
+        android:fillColor="#F4F4F2"
+        android:fillType="evenOdd" />
+    <path
+        android:pathData="M40,44 h34 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-34 a4,4 0 0 1 -4,-4 v-12 a4,4 0 0 1 4,-4 z M40,48 v12 h34 v-12 z"
+        android:fillColor="#F4F4F2"
+        android:fillType="evenOdd" />
+    <path
+        android:pathData="M66,54 m-5,0 a5,5 0 1 1 10,0 a5,5 0 1 1 -10,0"
+        android:fillColor="#E5484D" />
+</vector>

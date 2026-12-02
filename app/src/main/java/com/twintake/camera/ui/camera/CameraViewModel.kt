@@ -1,0 +1,607 @@
+package com.twintake.camera.ui.camera
+
+import android.app.Application
+import android.content.Context
+import android.view.OrientationEventListener
+import android.view.WindowManager
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.twintake.camera.TwinTakeApp
+import com.twintake.camera.camera.CameraEngine
+import com.twintake.camera.camera.DeviceCapabilities
+import com.twintake.camera.camera.GyroStabilizer
+import com.twintake.camera.camera.ThermalMonitor
+import com.twintake.camera.domain.Bitrates
+import com.twintake.camera.domain.CropGeometry
+import com.twintake.camera.domain.EisMath
+import com.twintake.camera.domain.FormatRequest
+import com.twintake.camera.domain.FormatSelection
+import com.twintake.camera.domain.LensMode
+import com.twintake.camera.domain.ManualState
+import com.twintake.camera.domain.Resolution
+import com.twintake.camera.domain.TimeFormat
+import com.twintake.camera.domain.ZoomModel
+import com.twintake.camera.domain.ZoomRange
+import com.twintake.camera.gl.RenderParams
+import com.twintake.camera.gl.RenderThread
+import com.twintake.camera.record.AudioLevel
+import com.twintake.camera.record.DualRecorder
+import com.twintake.camera.record.RecorderState
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.concurrent.Executors
+
+class CameraViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val container = (app as TwinTakeApp).container
+    private val settingsRepo = container.settings
+    private val projectsRepo = container.projects
+    private val takesRepo = container.takes
+
+    private val _state = MutableStateFlow(CameraUiState())
+    val state: StateFlow<CameraUiState> = _state.asStateFlow()
+
+    private var caps: DeviceCapabilities? = null
+    private val render = RenderThread()
+    private lateinit var engine: CameraEngine
+    private lateinit var gyro: GyroStabilizer
+    private lateinit var thermal: ThermalMonitor
+    private var recorder: DualRecorder? = null
+    private var orientationListener: OrientationEventListener? = null
+    private val windowManager = app.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+
+    /** Current display rotation in degrees (0 for the portrait-locked camera activity). */
+    private fun displayRotationDeg(): Int {
+        @Suppress("DEPRECATION")
+        return windowManager.defaultDisplay.rotation * 90
+    }
+
+    private var tickerJob: Job? = null
+    private var countdownJob: Job? = null
+    private var targetZoom = 1f
+    private var displayZoom = 1f
+    private var lastHardwareZoom = -1f
+    // Render-side low-pass of the gyro warp to remove frame-to-frame jitter (smooth, steady pans).
+    private var smoothWarpDx = 0f
+    private var smoothWarpDy = 0f
+    private var smoothWarpRoll = 0f
+    private var streamW = 1920
+    private var streamH = 1440
+    private var started = false
+    private var pendingReview: ReviewPayload? = null
+    private var thermalGraceUntilMs = 0L
+    @Volatile private var appInForeground = true
+    @Volatile private var closedByPause = false
+
+    init {
+        viewModelScope.launch {
+            settingsRepo.settings.collect { s ->
+                _state.update { it.copy(settings = s, project = s.currentProject) }
+                if (!started) return@collect
+                // Keep the live request in sync with persisted format choices.
+                applyRequest(FormatRequest(s.portraitRes, s.landscapeRes, s.fps, s.lensMode), reopen = false)
+            }
+        }
+        viewModelScope.launch {
+            projectsRepo.projects.collect { list -> _state.update { it.copy(projects = list) } }
+        }
+        viewModelScope.launch { awaitCapabilities() }
+    }
+
+    private suspend fun awaitCapabilities() {
+        var tries = 0
+        while (caps == null && tries < 100) {
+            caps = container.capabilities
+            if (caps == null) { delay(50); tries++ }
+        }
+        val c = caps ?: run {
+            _state.update { it.copy(cameraError = "Couldn't read camera capabilities") }
+            return
+        }
+        val back = c.back
+        val hwMin = back?.zoomMin ?: 1f
+        val range = ZoomRange(hwMin, ZoomModel.MAX_ZOOM)
+        _state.update {
+            it.copy(
+                capsReady = true,
+                formatCaps = c.format,
+                disabledOptions = FormatSelection.disabledOptions(c.format),
+                zoomRange = range,
+                zoomPresets = ZoomModel.presetsFor(range),
+                manualSensorSupported = back?.hasManualSensor ?: false,
+                manualWbSupported = back?.hasManualPostProcessing ?: false,
+                isoMin = back?.isoRange?.first ?: 100,
+                isoMax = back?.isoRange?.last ?: 3200,
+                shutterMinNs = back?.exposureRangeNs?.first ?: 1_000L,
+                shutterMaxNs = back?.exposureRangeNs?.last ?: 1_000_000_000L,
+            )
+        }
+        setupEngine(c)
+    }
+
+    private fun setupEngine(c: DeviceCapabilities) {
+        render.onError = { msg -> _state.update { it.copy(cameraError = msg) } }
+        render.start()
+        engine = CameraEngine(getApplication(), c, render)
+        engine.onError = { msg -> _state.update { it.copy(cameraError = msg) } }
+        engine.start()
+        gyro = GyroStabilizer(getApplication())
+        thermal = ThermalMonitor(getApplication())
+        thermal.onStatus = { status -> onThermal(status) }
+        // Never nag on a cold launch: suppress the banner for the first few seconds (safety still acts).
+        thermalGraceUntilMs = System.currentTimeMillis() + 8_000
+        thermal.start(Executors.newSingleThreadExecutor())
+        setupOrientation()
+        started = true
+        val s = _state.value.settings
+        if (s.keepManualControls) _state.update { it.copy(manual = s.savedManual) }
+        applyRequest(FormatRequest(s.portraitRes, s.landscapeRes, s.fps, s.lensMode), reopen = false)
+        if (_state.value.hasPermission) openCamera()
+        startTicker()
+    }
+
+    private fun setupOrientation() {
+        orientationListener = object : OrientationEventListener(getApplication()) {
+            override fun onOrientationChanged(orientation: Int) {
+                if (orientation == ORIENTATION_UNKNOWN) return
+                val turns = when {
+                    orientation >= 315 || orientation < 45 -> 0
+                    orientation < 135 -> 3
+                    orientation < 225 -> 2
+                    else -> 1
+                }
+                if (turns != _state.value.quarterTurns) _state.update { it.copy(quarterTurns = turns) }
+            }
+        }.also { if (it.canDetectOrientation()) it.enable() }
+    }
+
+    private var previewASurface: android.view.Surface? = null
+    private var previewBSurface: android.view.Surface? = null
+
+    /** A = portrait/back crop, B = landscape (Single) or front (Front/Back). */
+    fun setPreviewSurfaces(a: android.view.Surface?, b: android.view.Surface?) {
+        previewASurface = a
+        previewBSurface = b
+        render.setPreviewSurfaces(a, b)
+    }
+
+    // Idempotent: a SurfaceView resize on layout toggle re-delivers the SAME Surface object; skip the
+    // re-attach so the GL pipeline keeps running uninterrupted (zero black frames).
+    fun attachPreviewA(surface: android.view.Surface?) {
+        if (surface === previewASurface) return
+        previewASurface = surface
+        render.setPreviewSurfaces(previewASurface, previewBSurface)
+    }
+
+    fun attachPreviewB(surface: android.view.Surface?) {
+        if (surface === previewBSurface) return
+        previewBSurface = surface
+        render.setPreviewSurfaces(previewASurface, previewBSurface)
+    }
+
+    /** Layout Switcher (and the PiP expand icon): PiP <-> Split, in both camera modes. */
+    fun toggleLayout() {
+        _state.update { it.copy(layout = if (it.layout == PreviewLayout.PIP) PreviewLayout.SPLIT else PreviewLayout.PIP) }
+    }
+
+    fun setPermission(granted: Boolean) {
+        _state.update { it.copy(hasPermission = granted) }
+        if (granted && started && _state.value.recorderState == RecorderState.IDLE) openCamera()
+    }
+
+    // ---- Activity lifecycle: open on resume, close on pause, auto-recover after a drop ----
+
+    fun onActivityResume() {
+        appInForeground = true
+        if (!started) return
+        // Re-open only after a pause/close or a device drop — never during the initial open, which
+        // setupEngine already started (probing session state here would race the first configuration).
+        if (closedByPause || engine.needsReopen) {
+            closedByPause = false
+            if (_state.value.hasPermission && _state.value.recorderState == RecorderState.IDLE) {
+                _state.update { it.copy(cameraError = null) }
+                openCamera()
+            }
+        }
+    }
+
+    fun onActivityPause() {
+        appInForeground = false
+        if (!started) return
+        if (_state.value.recorderState != RecorderState.IDLE) stopRecording()
+        engine.close()
+        gyro.stop()
+        closedByPause = true
+    }
+
+    private fun openCamera() {
+        // Hard gate: never open the camera or start the gyro pipeline without both runtime permissions.
+        val app = getApplication<Application>()
+        val ok = app.checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED &&
+            app.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!ok) return
+        val c = caps ?: return
+        val s = _state.value
+        val lens = if (s.facingFront) c.front else c.back
+        val need4k = s.resolved.portrait == Resolution.UHD4K || s.resolved.landscape == Resolution.UHD4K
+        val size = com.twintake.camera.camera.CapabilityProbe.chooseStreamSize(lens ?: c.back!!, need4k, s.resolved.fps)
+        streamW = size.width; streamH = size.height
+        _state.update { it.copy(sensorW = size.width, sensorH = size.height) }
+        engine.open(s.lensMode, s.facingFront, size, s.resolved.fps, s.settings.stabilization)
+        gyro.enabled = s.settings.stabilization
+        gyro.horizonLock = s.settings.horizonLock
+        gyro.zoomLock = s.settings.zoomLock
+        gyro.start()
+    }
+
+    // ---- Format / lens ----
+
+    private fun applyRequest(request: FormatRequest, reopen: Boolean) {
+        val c = caps ?: return
+        val resolved = FormatSelection.resolve(request, c.format)
+        _state.update {
+            it.copy(request = request, resolved = resolved, formatNotes = resolved.notes, lensMode = resolved.lensMode)
+        }
+        if (reopen && !_state.value.isRecording) openCamera()
+    }
+
+    fun setPortraitRes(res: Resolution) = persistFormat { it.copy(portrait = res) }
+    fun setLandscapeRes(res: Resolution?) = persistFormat { it.copy(landscape = res) }
+    fun setFps(fps: Int) = persistFormat { it.copy(fps = fps) }
+    fun setLensMode(mode: LensMode) = persistFormat { it.copy(lensMode = mode) }
+
+    private fun persistFormat(transform: (FormatRequest) -> FormatRequest) {
+        if (_state.value.isRecording) return
+        val next = transform(_state.value.request)
+        viewModelScope.launch {
+            settingsRepo.update { it.copy(portraitRes = next.portrait, landscapeRes = next.landscape, fps = next.fps, lensMode = next.lensMode) }
+        }
+        applyRequest(next, reopen = true)
+    }
+
+    fun flipCamera() {
+        if (_state.value.isRecording || _state.value.lensMode == LensMode.FRONT_BACK) return
+        val front = !_state.value.facingFront
+        _state.update { it.copy(facingFront = front) }
+        viewModelScope.launch { settingsRepo.update { it.copy(facingFront = front) } }
+        openCamera()
+    }
+
+    fun toggleFormatDrawer() = _state.update { it.copy(formatDrawerOpen = !it.formatDrawerOpen, manualDrawerOpen = false) }
+    fun toggleManualDrawer() = _state.update { it.copy(manualDrawerOpen = !it.manualDrawerOpen, formatDrawerOpen = false) }
+    fun toggleProjectSheet() = _state.update { it.copy(projectSheetOpen = !it.projectSheetOpen) }
+    fun toggleTeleprompterSheet() = _state.update { it.copy(teleprompterSheetOpen = !it.teleprompterSheetOpen) }
+    fun dismissFormatNotes() = _state.update { it.copy(formatNotes = emptyList()) }
+    fun dismissError() = _state.update { it.copy(cameraError = null) }
+
+    // ---- Zoom ----
+
+    fun setZoomTarget(z: Float) { targetZoom = _state.value.zoomRange.clamp(z) }
+    fun zoomPreset(z: Float) = setZoomTarget(z)
+    fun pinchZoom(factor: Float) = setZoomTarget(targetZoom * factor)
+
+
+    // ---- Manual controls ----
+
+    fun updateManual(transform: (ManualState) -> ManualState) {
+        val next = transform(_state.value.manual)
+        _state.update { it.copy(manual = next) }
+        if (::engine.isInitialized) engine.setManual(next)
+        if (_state.value.settings.keepManualControls) {
+            viewModelScope.launch { settingsRepo.update { it.copy(savedManual = next) } }
+        }
+    }
+
+    fun resetManual() {
+        _state.update { it.copy(manual = ManualState()) }
+        if (::engine.isInitialized) engine.setManual(ManualState())
+        viewModelScope.launch { settingsRepo.update { it.copy(savedManual = ManualState()) } }
+    }
+
+    fun toggleTorch() {
+        val on = !_state.value.torchOn
+        _state.update { it.copy(torchOn = on) }
+        if (::engine.isInitialized) engine.setTorch(on)
+    }
+
+    fun toggleTeleprompter() = _state.update { it.copy(teleprompterOn = !it.teleprompterOn) }
+
+    /** Top-bar button: turn off if showing; otherwise show the script, or open the editor if empty. */
+    fun onTeleprompterButton() {
+        val s = _state.value
+        when {
+            s.teleprompterOn -> _state.update { it.copy(teleprompterOn = false) }
+            s.settings.teleprompterText.isBlank() -> _state.update { it.copy(teleprompterSheetOpen = true) }
+            else -> _state.update { it.copy(teleprompterOn = true) }
+        }
+    }
+    fun toggleTimelapse() = _state.update { it.copy(timelapseMode = !it.timelapseMode) }
+
+    fun tapFocus(nx: Float, ny: Float) { if (::engine.isInitialized) engine.tapFocus(nx, ny) }
+
+    /**
+     * Map a tap on an upright preview panel (normalized panel coords) back to sensor coordinates,
+     * undoing the output rotation and the panel's crop, then focus/meter there.
+     */
+    fun tapFocusPreview(nx: Float, ny: Float, portrait: Boolean) {
+        val s = _state.value
+        val crop = if (portrait) CropGeometry.portraitCrop(s.sensorW, s.sensorH, s.quarterTurns)
+        else CropGeometry.landscapeCrop(s.sensorW, s.sensorH, s.quarterTurns)
+        val primaryFront = s.facingFront && s.lensMode != LensMode.FRONT_BACK
+        val sensorOrientation = (if (primaryFront) caps?.front?.sensorOrientation else caps?.back?.sensorOrientation) ?: 90
+        val rot = (CropGeometry.outputRotation(sensorOrientation, primaryFront, s.quarterTurns) + s.settings.rotationOffset) % 360
+        // Inverse of the clockwise sensor->output rotation.
+        val sx: Float; val sy: Float
+        when (rot) {
+            90 -> { sx = ny; sy = 1f - nx }
+            180 -> { sx = 1f - nx; sy = 1f - ny }
+            270 -> { sx = 1f - ny; sy = nx }
+            else -> { sx = nx; sy = ny }
+        }
+        tapFocus(crop.left + sx * crop.width, crop.top + sy * crop.height)
+    }
+
+    /** Tap on the full-screen viewfinder: nx/ny are normalized within the upright sensor viewport. */
+    fun tapFocusFullScreen(nx: Float, ny: Float) {
+        val s = _state.value
+        val primaryFront = s.facingFront && s.lensMode != LensMode.FRONT_BACK
+        val sensorOrientation = (if (primaryFront) caps?.front?.sensorOrientation else caps?.back?.sensorOrientation) ?: 90
+        val rot = (CropGeometry.outputRotation(sensorOrientation, primaryFront, s.quarterTurns, displayRotationDeg()) + s.settings.rotationOffset) % 360
+        val sx: Float; val sy: Float
+        when (rot) {
+            90 -> { sx = ny; sy = 1f - nx }
+            180 -> { sx = 1f - nx; sy = 1f - ny }
+            270 -> { sx = 1f - ny; sy = nx }
+            else -> { sx = nx; sy = ny }
+        }
+        tapFocus(sx, sy)   // full sensor, so normalized coords map directly
+    }
+    fun toggleAeAfLock() {
+        val locked = !_state.value.aeAfLock
+        _state.update { it.copy(aeAfLock = locked) }
+        if (::engine.isInitialized) engine.setAeAfLock(locked)
+    }
+
+    fun selectProject(name: String) {
+        _state.update { it.copy(project = name, projectSheetOpen = false) }
+        viewModelScope.launch { settingsRepo.update { it.copy(currentProject = name) } }
+    }
+
+    fun createProject(name: String) {
+        viewModelScope.launch {
+            projectsRepo.create(name)
+            selectProject(com.twintake.camera.domain.FileNaming.sanitizeProject(name))
+        }
+    }
+
+    fun saveTeleprompter(text: String, speed: Float) {
+        viewModelScope.launch { settingsRepo.update { it.copy(teleprompterText = text, teleprompterSpeed = speed) } }
+        _state.update { it.copy(teleprompterSheetOpen = false, teleprompterOn = text.isNotBlank()) }
+    }
+
+    // ---- Recording ----
+
+    fun onShutter() {
+        val s = _state.value
+        when {
+            s.isRecording -> stopRecording()
+            s.countdown != null -> { countdownJob?.cancel(); _state.update { it.copy(countdown = null) } }
+            s.settings.countdownSeconds > 0 -> startCountdown(s.settings.countdownSeconds)
+            else -> startRecording()
+        }
+    }
+
+    private fun startCountdown(seconds: Int) {
+        countdownJob = viewModelScope.launch {
+            for (i in seconds downTo 1) {
+                _state.update { it.copy(countdown = i) }
+                delay(1000)
+            }
+            _state.update { it.copy(countdown = null) }
+            startRecording()
+        }
+    }
+
+    fun onPauseResume() {
+        val r = recorder ?: return
+        if (_state.value.isPaused) { r.resume(); _state.update { it.copy(recorderState = RecorderState.RECORDING) } }
+        else { r.pause(); _state.update { it.copy(recorderState = RecorderState.PAUSED) } }
+    }
+
+    private fun startRecording() {
+        val s = _state.value
+        if (!s.hasPermission || s.isRecording) return
+        viewModelScope.launch {
+            val resolved = s.resolved
+            val takeNumber = projectsRepo.nextTakeNumber(s.project)
+            val speed = if (s.timelapseMode) s.settings.timelapseSpeed else 1
+            try {
+                val pHandle = takesRepo.createHandle(s.project, takeNumber, true, s.settings.saveToGallery, s.settings.dateTimeInFilenames)
+                val lHandle = resolved.landscape?.let {
+                    takesRepo.createHandle(s.project, takeNumber, false, s.settings.saveToGallery, s.settings.dateTimeInFilenames)
+                }
+                val rec = DualRecorder(
+                    resolved.portrait, resolved.landscape, resolved.fps, caps?.supportsHevc ?: false,
+                    pHandle.target, lHandle?.target, speed,
+                    frontBack = resolved.lensMode == LensMode.FRONT_BACK,
+                )
+                rec.onLevel = { level -> _state.update { it.copy(audioLevel = level) } }
+                rec.onError = { msg -> _state.update { it.copy(cameraError = msg) } }
+                recorder = rec
+                // start() creates the encoders + their input surfaces; only then are they non-null.
+                rec.start()
+                render.setEncoderSurfaces(rec.portraitSurface, rec.landscapeSurface)
+                render.clock = rec
+                _state.update { it.copy(recorderState = RecorderState.RECORDING, elapsedSeconds = 0, formatDrawerOpen = false, manualDrawerOpen = false) }
+                // Stash handles for finalize.
+                recordingHandles = listOfNotNull(pHandle, lHandle)
+            } catch (e: Exception) {
+                _state.update { it.copy(cameraError = "Couldn't start recording: ${e.message}") }
+            }
+        }
+    }
+
+    private var recordingHandles: List<com.twintake.camera.data.RecordingHandle> = emptyList()
+
+    private fun stopRecording() {
+        val rec = recorder ?: return
+        val handles = recordingHandles
+        viewModelScope.launch {
+            _state.update { it.copy(recorderState = RecorderState.STOPPING) }
+            render.clock = null
+            render.setEncoderSurfaces(null, null)
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { rec.stop() }
+            for (h in handles) takesRepo.finalize(h, result.success)
+            recorder = null
+            recordingHandles = emptyList()
+            lastFinishedHandles = if (result.success) handles else null
+            _state.update { it.copy(recorderState = RecorderState.IDLE, audioLevel = AudioLevel(0f, 0f, false)) }
+            if (result.success) emitReview()
+            else _state.update { it.copy(cameraError = result.error ?: "Recording failed") }
+        }
+    }
+
+    private fun emitReview() {
+        val handles = lastFinishedHandles ?: return
+        val portrait = handles.firstOrNull { it.portrait } ?: return
+        val landscape = handles.firstOrNull { !it.portrait }
+        val payload = ReviewPayload(
+            portrait = MediaRef(portrait.uri?.toString(), portrait.path),
+            landscape = landscape?.let { MediaRef(it.uri?.toString(), it.path) },
+            project = _state.value.project,
+            frontBack = _state.value.lensMode == LensMode.FRONT_BACK,
+        )
+        lastFinishedHandles = null
+        _state.update {
+            it.copy(lastTake = payload, reviewPayload = if (it.settings.autoShowReview) payload else null)
+        }
+    }
+
+    private var lastFinishedHandles: List<com.twintake.camera.data.RecordingHandle>? = null
+
+    fun consumeReview() = _state.update { it.copy(reviewPayload = null) }
+    fun openLastReview() {
+        val take = _state.value.lastTake ?: return
+        _state.update { it.copy(reviewPayload = take) }
+    }
+
+    // ---- Thermal ----
+
+    private fun onThermal(status: Int) {
+        // Suppress the banner during the cold-launch grace window; safety fallbacks still apply.
+        val inGrace = System.currentTimeMillis() < thermalGraceUntilMs
+        val banner = if (inGrace) null else ThermalMonitor.message(status).ifEmpty { null }
+        _state.update { it.copy(thermalBanner = banner) }
+        if (ThermalMonitor.needsSafeStop(status) && _state.value.isRecording) {
+            stopRecording()
+        } else if (ThermalMonitor.needsFallback(status) && !_state.value.isRecording) {
+            val req = _state.value.request
+            if (req.fps > 30 || req.portrait == Resolution.UHD4K || req.landscape == Resolution.UHD4K) {
+                persistFormat { it.copy(fps = minOf(it.fps, 30), portrait = Resolution.HD, landscape = it.landscape?.let { _ -> Resolution.HD }) }
+            }
+        }
+    }
+
+    // ---- Render ticker: zoom animation, EIS warp, storage, timer ----
+
+    private fun startTicker() {
+        tickerJob?.cancel()
+        tickerJob = viewModelScope.launch {
+            var storageTick = 0
+            while (true) {
+                // Idle while backgrounded (camera closed) to avoid wasted CPU / heat.
+                if (!appInForeground) { delay(250); continue }
+                val s = _state.value
+                // Smooth zoom toward target.
+                displayZoom += (targetZoom - displayZoom) * 0.25f
+                if (kotlin.math.abs(displayZoom - targetZoom) < 0.01f) displayZoom = targetZoom
+                val c = caps
+                val frontBack = s.lensMode == LensMode.FRONT_BACK
+                val primaryFront = s.facingFront && !frontBack
+                val lens = if (primaryFront) c?.front else c?.back
+                val hwMin = lens?.zoomMin ?: 1f
+                val hwMax = lens?.zoomMax ?: 1f
+                val split = ZoomModel.split(displayZoom, hwMin, hwMax)
+                if (::engine.isInitialized && kotlin.math.abs(split.hardware - lastHardwareZoom) > 0.005f) {
+                    engine.setHardwareZoom(split.hardware)
+                    lastHardwareZoom = split.hardware
+                }
+                val warp = if (::gyro.isInitialized) gyro.warp else com.twintake.camera.camera.EisWarp()
+                gyro.totalZoom = displayZoom
+                gyro.ultra = s.settings.ultraStabilization
+                gyro.horizonLock = s.settings.horizonLock
+                gyro.zoomLock = s.settings.zoomLock
+                // Rely CLEANLY on the device's hardware OIS + video/preview EIS by default. The custom gyro
+                // warp is applied only when the user opts in (softwareEis) OR the lens has no hardware
+                // video/preview stabilization (fallback). This stops custom offsets from lagging the frames
+                // or fighting hardware stab (the source of micro-jitter and roll-induced black corners).
+                val hwEis = lens?.hasVideoEis == true || lens?.hasPreviewStabilization == true
+                val useSoftwareEis = s.settings.stabilization && ::gyro.isInitialized && gyro.available &&
+                    (s.settings.softwareEis || !hwEis)
+                gyro.enabled = useSoftwareEis
+                // Light render-side low-pass removes residual sensor-noise jitter; targets are zero when
+                // hardware-only so the warp settles to nothing (rock-steady hardware preview).
+                val wA = EisMath.alphaForDt(0.016f, EisMath.OUTPUT_SMOOTH_TAU)
+                smoothWarpDx += ((if (useSoftwareEis) warp.dx else 0f) - smoothWarpDx) * wA
+                smoothWarpDy += ((if (useSoftwareEis) warp.dy else 0f) - smoothWarpDy) * wA
+                smoothWarpRoll += ((if (useSoftwareEis) warp.rollDeg else 0f) - smoothWarpRoll) * wA
+                // Reserve crop headroom only when the software warp is actually applied.
+                val eisInset = if (useSoftwareEis) EisMath.margin(s.settings.horizonLock, ZoomModel.zoomLockActive(displayZoom, s.settings.zoomLock)) else 0f
+                val turns = s.quarterTurns
+                val displayRot = displayRotationDeg()
+                val sensorOrientation = lens?.sensorOrientation ?: 90
+                val rot = CropGeometry.outputRotation(sensorOrientation, primaryFront, turns, displayRot)
+                val frontRot = CropGeometry.outputRotation(c?.front?.sensorOrientation ?: 270, true, turns, displayRot)
+                render.params = RenderParams(
+                    sensorW = streamW, sensorH = streamH,
+                    portraitCrop = CropGeometry.portraitCrop(streamW, streamH, turns),
+                    landscapeCrop = CropGeometry.landscapeCrop(streamW, streamH, turns),
+                    rotationPortrait = rot, rotationLandscape = rot,
+                    glScale = split.glCropScale,
+                    eisDx = smoothWarpDx, eisDy = smoothWarpDy, eisInset = eisInset, rollDeg = smoothWarpRoll,
+                    mirror = primaryFront && s.settings.mirrorFront,
+                    blur = s.manual.blur,
+                    sharpen = ZoomModel.sharpenStrength(displayZoom),
+                    landscapeEnabled = s.resolved.dualFile,
+                    frontBackMode = frontBack,
+                    frontMirror = s.settings.mirrorFront,
+                    frontRotation = frontRot,
+                    rotationOffset = s.settings.rotationOffset,
+                    trackerActive = ZoomModel.showPipTracker(displayZoom) && !frontBack,
+                    trackerZoomFraction = 1f / displayZoom.coerceAtLeast(1f),
+                )
+                _state.update {
+                    it.copy(
+                        zoom = displayZoom,
+                        showPipTracker = ZoomModel.showPipTracker(displayZoom),
+                        levelRollDeg = warp.levelRollDeg,
+                        elapsedSeconds = recorder?.elapsedSeconds() ?: it.elapsedSeconds,
+                    )
+                }
+                if (storageTick++ % 60 == 0) {
+                    val free = takesRepo.freeBytes()
+                    val secs = Bitrates.remainingSeconds(free, s.resolved.portrait, s.resolved.landscape, s.resolved.fps, c?.supportsHevc ?: false, !s.timelapseMode)
+                    _state.update { it.copy(storageLabel = TimeFormat.storageDuration(secs)) }
+                }
+                delay(16)
+            }
+        }
+    }
+
+    override fun onCleared() {
+        tickerJob?.cancel()
+        countdownJob?.cancel()
+        orientationListener?.disable()
+        if (::thermal.isInitialized) thermal.stop()
+        if (::gyro.isInitialized) gyro.stop()
+        recorder?.stop()
+        if (::engine.isInitialized) engine.release()
+        render.release()
+        super.onCleared()
+    }
+}
