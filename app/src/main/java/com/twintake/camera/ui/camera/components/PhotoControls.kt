@@ -86,12 +86,13 @@ fun ModeSelector(mode: CaptureMode, enabled: Boolean, onSelect: (CaptureMode) ->
 
 /** Distinct white photo shutter (vs the red video button): haptic, capture animation, debounce upstream. */
 @Composable
-fun PhotoShutter(capturing: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun PhotoShutter(capturing: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, sizeDp: Int = 84) {
     val haptic = LocalHapticFeedback.current
     val disc by animateFloatAsState(if (capturing) 0.82f else 1f, tween(120), label = "shutter")
+    val inner = sizeDp * 0.76f
     Box(
         modifier = modifier
-            .size(84.dp)
+            .size(sizeDp.dp)
             .clip(CircleShape)
             .border(4.dp, OnCamera, CircleShape)
             .clickable(enabled = !capturing) {
@@ -102,7 +103,7 @@ fun PhotoShutter(capturing: Boolean, onClick: () -> Unit, modifier: Modifier = M
             .padding(8.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size((64 * disc).dp).clip(CircleShape).background(OnCamera))
+        Box(Modifier.size((inner * disc).dp).clip(CircleShape).background(OnCamera))
     }
 }
 

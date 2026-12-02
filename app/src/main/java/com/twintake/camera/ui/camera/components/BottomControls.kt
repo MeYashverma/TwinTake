@@ -118,12 +118,15 @@ fun BottomControls(
     }
 }
 
+/** Video record/stop shutter. Reused by the landscape right rail at a space-adaptive [sizeDp] (P4). */
 @Composable
-private fun ShutterButton(state: CameraUiState, onClick: () -> Unit) {
+fun ShutterButton(state: CameraUiState, onClick: () -> Unit, sizeDp: Int = 84) {
     val recording = state.isRecording
+    val inner = (sizeDp * 0.76f).toInt()
+    val stop = (sizeDp * 0.40f).toInt()
     Box(
         modifier = Modifier
-            .size(84.dp)
+            .size(sizeDp.dp)
             .clip(CircleShape)
             .border(4.dp, if (recording) RecordRed else OnCamera, CircleShape)
             .clickable(onClick = onClick)
@@ -132,7 +135,7 @@ private fun ShutterButton(state: CameraUiState, onClick: () -> Unit) {
     ) {
         Box(
             modifier = Modifier
-                .then(if (recording) Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)) else Modifier.size(64.dp).clip(CircleShape))
+                .then(if (recording) Modifier.size(stop.dp).clip(RoundedCornerShape(8.dp)) else Modifier.size(inner.dp).clip(CircleShape))
                 .background(RecordRed),
         )
     }
