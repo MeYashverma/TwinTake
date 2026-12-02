@@ -2,6 +2,7 @@ package com.twintake.camera.gl
 
 import android.opengl.Matrix
 import com.twintake.camera.domain.CropGeometry
+import com.twintake.camera.domain.Orientation
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -25,14 +26,20 @@ object TexTransform {
         eisDy: Float,
         rollDeg: Float,
         mirror: Boolean,
+        eisInset: Float = 0f,
     ): FloatArray {
-        val theta = Math.toRadians((rotationDeg + rollDeg).toDouble())
+        // Remove any rotation the SurfaceTexture transform already applies (pre-rotating HALs),
+        // so standard and pre-rotated devices both end up upright. Horizon roll is added on top.
+        val upright = Orientation.effectiveRotation(rotationDeg, Orientation.stRotationDegrees(st))
+        val theta = Math.toRadians((upright + rollDeg).toDouble())
         val c = cos(theta).toFloat()
         val s = sin(theta).toFloat()
-        val wc = crop.width * glScale
-        val hc = crop.height * glScale
-        val cx = (crop.left + crop.right) / 2f
-        val cy = (crop.top + crop.bottom) / 2f
+        // Reserve headroom so the EIS warp / horizon roll never samples outside the buffer.
+        val region = if (eisInset > 0f) crop.inset(eisInset) else crop
+        val wc = region.width * glScale
+        val hc = region.height * glScale
+        val cx = (region.left + region.right) / 2f
+        val cy = (region.top + region.bottom) / 2f
         val sign = if (mirror) -1f else 1f
 
         // sx = sign*wc*(c*(x-.5) - s*(y-.5)) + cx + eisDx

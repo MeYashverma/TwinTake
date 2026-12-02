@@ -149,19 +149,22 @@ class RenderThread {
 
             val pts = clock?.pts(ts)
             if (pts != null) {
-                portrait?.let { drawBack(it, prog, p.portraitCrop, p.rotationPortrait, p, pts, tracker = false) }
+                portrait?.let { drawBack(it, prog, p.portraitCrop, p.rotationPortrait, p, pts) }
                 if (frontReady) {
                     landscape?.let { drawFront(it, prog, p, pts) }
                 } else if (p.landscapeEnabled) {
-                    landscape?.let { drawBack(it, prog, p.landscapeCrop, p.rotationLandscape, p, pts, tracker = false) }
+                    landscape?.let { drawBack(it, prog, p.landscapeCrop, p.rotationLandscape, p, pts) }
                 }
             }
             // Live previews (always, independent of recording).
-            previewA?.let { drawBack(it, prog, p.portraitCrop, p.rotationPortrait, p, ts, tracker = p.trackerActive) }
-            if (frontReady) {
-                previewB?.let { drawFront(it, prog, p, ts) }
-            } else if (p.landscapeEnabled) {
-                previewB?.let { drawBack(it, prog, p.landscapeCrop, p.rotationLandscape, p, ts, tracker = false) }
+            if (p.previewFullScreen) {
+                // Single Lens: one full-screen viewfinder of the whole sensor; the 9:16 / 16:9 crop
+                // guides are drawn in Compose on top (never recorded).
+                previewA?.let { drawFullScreen(it, prog, p, ts) }
+            } else {
+                // Front/Back: two upright panels side by side.
+                previewA?.let { drawBack(it, prog, p.portraitCrop, p.rotationPortrait, p, ts) }
+                if (frontReady) previewB?.let { drawFront(it, prog, p, ts) }
             }
         } catch (e: Exception) {
             onError?.invoke("Render error: ${e.message}")
@@ -170,16 +173,47 @@ class RenderThread {
 
     /** Draw a back-camera crop filling the surface (the surface is shaped to the output aspect). */
     private fun drawBack(win: WindowSurface, prog: FrameProgram, crop: CropGeometry.Rect,
-                         rotation: Int, p: RenderParams, pts: Long, tracker: Boolean) {
+                         rotation: Int, p: RenderParams, pts: Long) {
         win.makeCurrent()
         GLES20.glViewport(0, 0, win.width, win.height)
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-        val tex = TexTransform.build(backMat, crop, rotation, p.glScale, p.eisDx, p.eisDy, p.rollDeg, p.mirror)
+        val tex = TexTransform.build(backMat, crop, rotation, p.glScale, p.eisDx, p.eisDy, p.rollDeg, p.mirror, p.eisInset)
         prog.draw(backTex, tex, 1f / p.sensorW, 1f / p.sensorH, p.sharpen, p.blur, false, 0f)
-        if (tracker) drawTracker(prog, win, p)
         win.swap(pts)
+    }
+
+    /**
+     * Single Lens full-screen viewfinder: the whole sensor, upright, scaled to fill the surface
+     * width (letterboxed vertically like a native camera). Crop guides live in Compose on top.
+     */
+    private fun drawFullScreen(win: WindowSurface, prog: FrameProgram, p: RenderParams, ts: Long) {
+        win.makeCurrent()
+        GLES20.glViewport(0, 0, win.width, win.height)
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        GLES20.glClearColor(0f, 0f, 0f, 1f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        val vp = fitViewport(win.width, win.height, p.sensorH.toFloat() / p.sensorW.toFloat())
+        GLES20.glViewport(vp[0], vp[1], vp[2], vp[3])
+        // Raw full-sensor framing (no EIS warp/inset) so the Compose crop guides line up exactly.
+        // Stabilization is applied to the recordings; digital zoom still shows here.
+        val tex = TexTransform.build(backMat, TexTransform.FULL, p.rotationPortrait, p.glScale, 0f, 0f, 0f, p.mirror, 0f)
+        prog.draw(backTex, tex, 1f / p.sensorW, 1f / p.sensorH, p.sharpen, p.blur, false, 0f)
+        if (p.trackerActive) drawTracker(prog, win, vp, p)
+        win.swap(ts)
+    }
+
+    /** Fit an upright sensor (aspect w/h) into a surface, letterboxing. Returns [x,y,w,h] in GL coords. */
+    private fun fitViewport(w: Int, h: Int, aspect: Float): IntArray {
+        val surfaceAspect = w.toFloat() / h
+        return if (surfaceAspect > aspect) {
+            val vw = (h * aspect).toInt()
+            intArrayOf((w - vw) / 2, 0, vw, h)
+        } else {
+            val vh = (w / aspect).toInt()
+            intArrayOf(0, (h - vh) / 2, w, vh)
+        }
     }
 
     /** Draw the front camera filling the surface (Front/Back second file/preview). */
@@ -194,18 +228,43 @@ class RenderThread {
         win.swap(pts)
     }
 
-    /** Wide-angle context inset (preview only) shown past the zoom threshold, top-left. */
-    private fun drawTracker(prog: FrameProgram, win: WindowSurface, p: RenderParams) {
-        val bw = (win.width * 0.32f).toInt()
-        val bh = (bw * 16 / 9)
-        val x = 12
-        val y = win.height - bh - 12
+    /**
+     * Zoom mini viewfinder (preview only, never recorded): the 1x wide feed in a top-left inset of
+     * the sensor viewport, with a live tracking box marking the zoomed region. Appears at >=15x.
+     */
+    private fun drawTracker(prog: FrameProgram, win: WindowSurface, vp: IntArray, p: RenderParams) {
+        val margin = (vp[2] * 0.03f).toInt().coerceAtLeast(8)
+        val bw = (vp[2] * 0.30f).toInt()
+        val bh = (bw * p.sensorW.toFloat() / p.sensorH.toFloat()).toInt()   // upright sensor aspect
+        val x = vp[0] + margin
+        val y = vp[1] + vp[3] - bh - margin                              // top-left in GL coords
+        // Wide (1x) feed, no digital zoom / EIS so it is a stable context view.
         GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
         GLES20.glScissor(x, y, bw, bh)
         GLES20.glViewport(x, y, bw, bh)
-        val tex = TexTransform.build(backMat, p.portraitCrop, p.rotationPortrait, 1f, 0f, 0f, 0f, p.mirror)
+        val tex = TexTransform.build(backMat, TexTransform.FULL, p.rotationPortrait, 1f, 0f, 0f, 0f, p.mirror)
         prog.draw(backTex, tex, 1f / p.sensorW, 1f / p.sensorH, 0f, 0f, false, 0f)
+        // Tracking box: the zoomed region is a centered fraction (1/zoom) of the wide feed.
+        val frac = p.trackerZoomFraction.coerceIn(0.02f, 1f)
+        val boxW = (bw * frac).toInt().coerceAtLeast(4)
+        val boxH = (bh * frac).toInt().coerceAtLeast(4)
+        val bx = x + (bw - boxW) / 2
+        val by = y + (bh - boxH) / 2
+        val t = (bw * 0.012f).toInt().coerceAtLeast(2)                   // border thickness
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        // Amber border (4 edges), drawn as solid rects.
+        solidRect(prog, bx, by + boxH - t, boxW, t)
+        solidRect(prog, bx, by, boxW, t)
+        solidRect(prog, bx, by, t, boxH)
+        solidRect(prog, bx + boxW - t, by, t, boxH)
+        GLES20.glDisable(GLES20.GL_BLEND)
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+    }
+
+    private fun solidRect(prog: FrameProgram, x: Int, y: Int, w: Int, h: Int) {
+        GLES20.glViewport(x, y, w, h)
+        prog.drawSolid(0.96f, 0.72f, 0.30f, 0.95f)
     }
 
     fun release() {

@@ -12,9 +12,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.twintake.camera.domain.ManualMapping
 import com.twintake.camera.domain.ManualState
@@ -29,7 +34,16 @@ import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
-/** Expandable manual-controls drawer: EV / Temp / Tint / ISO / Shutter / Blur + Reset all. */
+private enum class ManualTab(val label: String) {
+    EV("EV"), TEMP("Temp"), TINT("Tint"), ISO("ISO"), SHUTTER("Shutter"), BLUR("Blur")
+}
+
+/**
+ * Compact manual controls: a single-row tab bar (EV | Temp | Tint | ISO | Shutter | Blur) with ONE
+ * active horizontal dial + Reset all. Two short rows keep ~75% of the live viewfinder visible so
+ * exposure / white-balance / ISO / shutter / blur changes can be seen in real time. Every dial
+ * drives the Camera2 repeating request (or the shader blur) via CameraViewModel.updateManual.
+ */
 @Composable
 fun ManualDrawer(
     state: CameraUiState,
@@ -37,48 +51,69 @@ fun ManualDrawer(
     onReset: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var active by remember { mutableStateOf(ManualTab.EV) }
     AnimatedVisibility(visible = state.manualDrawerOpen) {
         Column(
             modifier = modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(CameraSurface.copy(alpha = 0.96f))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .clip(RoundedCornerShape(14.dp))
+                .background(CameraSurface.copy(alpha = 0.94f))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Manual controls", style = MaterialTheme.typography.titleMedium, color = OnCamera)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                for (tab in ManualTab.entries) {
+                    val selected = tab == active
+                    Text(
+                        tab.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        textAlign = TextAlign.Center,
+                        color = if (selected) OnCamera else Muted,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (selected) RecordRed.copy(alpha = 0.9f) else androidx.compose.ui.graphics.Color.Transparent)
+                            .clickable { active = tab }
+                            .padding(vertical = 6.dp),
+                    )
+                }
                 Text(
-                    "Reset all",
-                    style = MaterialTheme.typography.labelMedium,
+                    "Reset",
+                    style = MaterialTheme.typography.labelSmall,
                     color = RecordRed,
-                    modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onReset).padding(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onReset)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                 )
             }
+
             val m = state.manual
-            DialSlider("EV", ManualMapping.formatEv(m.ev), (m.ev + 3f) / 6f,
-                { p -> onChange { it.copy(ev = (p * 6f - 3f).coerceIn(-3f, 3f)) } })
-            DialSlider("Temp", WhiteBalance.formatTemp(m.tempK), WhiteBalance.tempProgress(m.tempK),
-                { p -> onChange { it.copy(tempK = (WhiteBalance.TEMP_MIN + p * (WhiteBalance.TEMP_MAX - WhiteBalance.TEMP_MIN)).roundToInt()) } },
-                enabled = state.manualWbSupported)
-            DialSlider("Tint", WhiteBalance.formatTint(m.tint), WhiteBalance.tintProgress(m.tint),
-                { p -> onChange { it.copy(tint = (WhiteBalance.TINT_MIN + p * (WhiteBalance.TINT_MAX - WhiteBalance.TINT_MIN)).roundToInt()) } },
-                enabled = state.manualWbSupported)
-            DialSlider("ISO", m.iso?.toString() ?: "auto", logProgress(m.iso?.toFloat() ?: state.isoMin.toFloat(), state.isoMin.toFloat(), state.isoMax.toFloat()),
-                { p -> onChange { it.copy(iso = logValue(p, state.isoMin.toFloat(), state.isoMax.toFloat()).roundToInt()) } },
-                enabled = state.manualSensorSupported)
-            DialSlider("Shutter", m.shutterNs?.let { ManualMapping.formatShutter(it) } ?: "auto",
-                logProgress(m.shutterNs?.toFloat() ?: state.shutterMinNs.toFloat(), state.shutterMinNs.toFloat(), state.shutterMaxNs.toFloat()),
-                { p -> onChange { it.copy(shutterNs = logValue(p, state.shutterMinNs.toFloat(), state.shutterMaxNs.toFloat()).toLong()) } },
-                enabled = state.manualSensorSupported)
-            DialSlider("Blur", "${(m.blur * 100).roundToInt()}%", m.blur,
-                { p -> onChange { it.copy(blur = p.coerceIn(0f, 1f)) } })
-            if (!state.manualSensorSupported || !state.manualWbSupported) {
-                Text("Some controls aren't available on this camera.", style = MaterialTheme.typography.labelSmall, color = Muted)
+            when (active) {
+                ManualTab.EV -> DialSlider("EV", ManualMapping.formatEv(m.ev), (m.ev + 3f) / 6f,
+                    { p -> onChange { it.copy(ev = (p * 6f - 3f).coerceIn(-3f, 3f)) } })
+                ManualTab.TEMP -> DialSlider("Temp", WhiteBalance.formatTemp(m.tempK), WhiteBalance.tempProgress(m.tempK),
+                    { p -> onChange { it.copy(tempK = (WhiteBalance.TEMP_MIN + p * (WhiteBalance.TEMP_MAX - WhiteBalance.TEMP_MIN)).roundToInt()) } },
+                    enabled = state.manualWbSupported)
+                ManualTab.TINT -> DialSlider("Tint", WhiteBalance.formatTint(m.tint), WhiteBalance.tintProgress(m.tint),
+                    { p -> onChange { it.copy(tint = (WhiteBalance.TINT_MIN + p * (WhiteBalance.TINT_MAX - WhiteBalance.TINT_MIN)).roundToInt()) } },
+                    enabled = state.manualWbSupported)
+                ManualTab.ISO -> DialSlider("ISO", m.iso?.toString() ?: "auto",
+                    logProgress(m.iso?.toFloat() ?: state.isoMin.toFloat(), state.isoMin.toFloat(), state.isoMax.toFloat()),
+                    { p -> onChange { it.copy(iso = logValue(p, state.isoMin.toFloat(), state.isoMax.toFloat()).roundToInt()) } },
+                    enabled = state.manualSensorSupported)
+                ManualTab.SHUTTER -> DialSlider("Shutter", m.shutterNs?.let { ManualMapping.formatShutter(it) } ?: "auto",
+                    logProgress(m.shutterNs?.toFloat() ?: state.shutterMinNs.toFloat(), state.shutterMinNs.toFloat(), state.shutterMaxNs.toFloat()),
+                    { p -> onChange { it.copy(shutterNs = logValue(p, state.shutterMinNs.toFloat(), state.shutterMaxNs.toFloat()).toLong()) } },
+                    enabled = state.manualSensorSupported)
+                ManualTab.BLUR -> DialSlider("Blur", "${(m.blur * 100).roundToInt()}%", m.blur,
+                    { p -> onChange { it.copy(blur = p.coerceIn(0f, 1f)) } })
+            }
+
+            val unsupported = (active == ManualTab.TEMP || active == ManualTab.TINT) && !state.manualWbSupported ||
+                (active == ManualTab.ISO || active == ManualTab.SHUTTER) && !state.manualSensorSupported
+            if (unsupported) {
+                Text("Not available on this camera.", style = MaterialTheme.typography.labelSmall, color = Muted)
             }
         }
     }

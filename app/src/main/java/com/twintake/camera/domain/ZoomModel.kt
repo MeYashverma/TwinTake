@@ -55,7 +55,7 @@ object ZoomModel {
     fun presetsFor(range: ZoomRange): List<Float> =
         PRESETS.filter { it >= range.min && it <= range.max }
 
-    fun showPipTracker(total: Float): Boolean = total > PIP_TRACKER_THRESHOLD
+    fun showPipTracker(total: Float): Boolean = total >= PIP_TRACKER_THRESHOLD
     fun zoomLockActive(total: Float, enabled: Boolean): Boolean =
         enabled && total >= ZOOM_LOCK_THRESHOLD
     fun sharpenStrength(total: Float): Float = when {

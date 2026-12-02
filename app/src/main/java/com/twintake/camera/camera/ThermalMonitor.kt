@@ -6,8 +6,9 @@ import java.util.concurrent.Executor
 
 /**
  * Wraps PowerManager thermal status (API 29+, our minSdk). The ViewModel maps status to policy:
- *  MODERATE -> "phone getting hot" banner;
- *  SEVERE   -> downgrade the next take (60->30fps, 4K->HD) with a reason;
+ *  NONE/LIGHT/MODERATE -> nothing (a warm phone at launch must NOT nag);
+ *  SEVERE              -> "phone getting hot" banner only;
+ *  CRITICAL            -> downgrade the next take (60->30fps, 4K->HD) with a reason;
  *  EMERGENCY/SHUTDOWN while recording -> safe-stop so files finalize.
  */
 class ThermalMonitor(context: Context) {
@@ -34,13 +35,15 @@ class ThermalMonitor(context: Context) {
     }
 
     companion object {
-        fun needsBanner(status: Int): Boolean = status >= PowerManager.THERMAL_STATUS_MODERATE
-        fun needsFallback(status: Int): Boolean = status >= PowerManager.THERMAL_STATUS_SEVERE
+        // Warn only at SEVERE; NONE/LIGHT/MODERATE (a warm phone at launch) stay silent.
+        fun needsBanner(status: Int): Boolean = status >= PowerManager.THERMAL_STATUS_SEVERE
+        // Reduce quality only at CRITICAL or above.
+        fun needsFallback(status: Int): Boolean = status >= PowerManager.THERMAL_STATUS_CRITICAL
         fun needsSafeStop(status: Int): Boolean = status >= PowerManager.THERMAL_STATUS_EMERGENCY
         fun message(status: Int): String = when {
             status >= PowerManager.THERMAL_STATUS_EMERGENCY -> "Phone is very hot — recording stopped to protect it."
-            status >= PowerManager.THERMAL_STATUS_SEVERE -> "Phone getting hot — quality reduced to cool down."
-            status >= PowerManager.THERMAL_STATUS_MODERATE -> "Phone getting hot — let it cool down."
+            status >= PowerManager.THERMAL_STATUS_CRITICAL -> "Phone getting hot — quality reduced to cool down."
+            status >= PowerManager.THERMAL_STATUS_SEVERE -> "Phone getting hot — let it cool down."
             else -> ""
         }
     }

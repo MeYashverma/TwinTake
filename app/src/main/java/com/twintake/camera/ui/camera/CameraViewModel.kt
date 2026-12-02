@@ -1,7 +1,9 @@
 package com.twintake.camera.ui.camera
 
 import android.app.Application
+import android.content.Context
 import android.view.OrientationEventListener
+import android.view.WindowManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.twintake.camera.TwinTakeApp
@@ -51,6 +53,13 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     private lateinit var thermal: ThermalMonitor
     private var recorder: DualRecorder? = null
     private var orientationListener: OrientationEventListener? = null
+    private val windowManager = app.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+
+    /** Current display rotation in degrees (0 for the portrait-locked camera activity). */
+    private fun displayRotationDeg(): Int {
+        @Suppress("DEPRECATION")
+        return windowManager.defaultDisplay.rotation * 90
+    }
 
     private var tickerJob: Job? = null
     private var countdownJob: Job? = null
@@ -281,6 +290,22 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         }
         tapFocus(crop.left + sx * crop.width, crop.top + sy * crop.height)
     }
+
+    /** Tap on the full-screen viewfinder: nx/ny are normalized within the upright sensor viewport. */
+    fun tapFocusFullScreen(nx: Float, ny: Float) {
+        val s = _state.value
+        val primaryFront = s.facingFront && s.lensMode != LensMode.FRONT_BACK
+        val sensorOrientation = (if (primaryFront) caps?.front?.sensorOrientation else caps?.back?.sensorOrientation) ?: 90
+        val rot = (CropGeometry.outputRotation(sensorOrientation, primaryFront, s.quarterTurns, displayRotationDeg()) + s.settings.rotationOffset) % 360
+        val sx: Float; val sy: Float
+        when (rot) {
+            90 -> { sx = ny; sy = 1f - nx }
+            180 -> { sx = 1f - nx; sy = 1f - ny }
+            270 -> { sx = 1f - ny; sy = nx }
+            else -> { sx = nx; sy = ny }
+        }
+        tapFocus(sx, sy)   // full sensor, so normalized coords map directly
+    }
     fun toggleAeAfLock() {
         val locked = !_state.value.aeAfLock
         _state.update { it.copy(aeAfLock = locked) }
@@ -449,18 +474,22 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val warp = if (::gyro.isInitialized) gyro.warp else com.twintake.camera.camera.EisWarp()
                 gyro.totalZoom = displayZoom
+                // Reserve crop headroom for the EIS warp / horizon roll so edges never show.
+                val eisActive = s.settings.stabilization && ::gyro.isInitialized && gyro.available
+                val eisInset = if (eisActive) EisMath.margin(s.settings.horizonLock, ZoomModel.zoomLockActive(displayZoom, s.settings.zoomLock)) else 0f
                 val turns = s.quarterTurns
+                val displayRot = displayRotationDeg()
                 val sensorOrientation = lens?.sensorOrientation ?: 90
                 val offset = s.settings.rotationOffset
-                val rot = (CropGeometry.outputRotation(sensorOrientation, primaryFront, turns) + offset) % 360
-                val frontRot = (CropGeometry.outputRotation(c?.front?.sensorOrientation ?: 270, true, turns) + offset) % 360
+                val rot = (CropGeometry.outputRotation(sensorOrientation, primaryFront, turns, displayRot) + offset) % 360
+                val frontRot = (CropGeometry.outputRotation(c?.front?.sensorOrientation ?: 270, true, turns, displayRot) + offset) % 360
                 render.params = RenderParams(
                     sensorW = streamW, sensorH = streamH,
                     portraitCrop = CropGeometry.portraitCrop(streamW, streamH, turns),
                     landscapeCrop = CropGeometry.landscapeCrop(streamW, streamH, turns),
                     rotationPortrait = rot, rotationLandscape = rot,
                     glScale = split.glCropScale,
-                    eisDx = warp.dx, eisDy = warp.dy, rollDeg = warp.rollDeg,
+                    eisDx = warp.dx, eisDy = warp.dy, eisInset = eisInset, rollDeg = warp.rollDeg,
                     mirror = primaryFront && s.settings.mirrorFront,
                     blur = s.manual.blur,
                     sharpen = ZoomModel.sharpenStrength(displayZoom),
@@ -468,7 +497,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     frontBackMode = frontBack,
                     frontMirror = s.settings.mirrorFront,
                     frontRotation = frontRot,
+                    previewFullScreen = !frontBack,
                     trackerActive = ZoomModel.showPipTracker(displayZoom) && !frontBack,
+                    trackerZoomFraction = 1f / displayZoom.coerceAtLeast(1f),
                 )
                 _state.update {
                     it.copy(

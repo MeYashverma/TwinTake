@@ -85,8 +85,8 @@ object CropGeometry {
      * result is upright. Back camera: sensorOrientation - deviceRotation; front: + deviceRotation
      * (mirroring is handled separately in the shader).
      */
-    fun outputRotation(sensorOrientation: Int, front: Boolean, quarterTurns: Int): Int {
-        val device = quarterTurns * 90
+    fun outputRotation(sensorOrientation: Int, front: Boolean, quarterTurns: Int, displayRotationDeg: Int = 0): Int {
+        val device = quarterTurns * 90 + displayRotationDeg
         val r = if (front) sensorOrientation + device else sensorOrientation - device
         return ((r % 360) + 360) % 360
     }

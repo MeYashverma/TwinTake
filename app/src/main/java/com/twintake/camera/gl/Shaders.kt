@@ -23,6 +23,8 @@ class FrameProgram {
     private var uBlur = 0
     private var uRounded = 0
     private var uRadius = 0
+    private var uSolid = 0
+    private var uSolidColor = 0
 
     private val quad: FloatBuffer = ByteBuffer.allocateDirect(16 * 4)
         .order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
@@ -44,6 +46,8 @@ class FrameProgram {
         uBlur = GLES20.glGetUniformLocation(program, "uBlur")
         uRounded = GLES20.glGetUniformLocation(program, "uRounded")
         uRadius = GLES20.glGetUniformLocation(program, "uRadius")
+        uSolid = GLES20.glGetUniformLocation(program, "uSolid")
+        uSolidColor = GLES20.glGetUniformLocation(program, "uSolidColor")
     }
 
     fun draw(textureId: Int, texMatrix: FloatArray, texelW: Float, texelH: Float,
@@ -65,12 +69,30 @@ class FrameProgram {
         GLES20.glUniform1f(uBlur, blur)
         GLES20.glUniform1f(uRounded, if (rounded) 1f else 0f)
         GLES20.glUniform1f(uRadius, radius)
+        GLES20.glUniform1f(uSolid, 0f)
 
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
         GLES20.glDisableVertexAttribArray(aPosition)
         GLES20.glDisableVertexAttribArray(aTexCoord)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, 0)
+    }
+
+    /** Draw the unit quad as a flat color (used for the zoom tracking box). Caller sets viewport. */
+    fun drawSolid(r: Float, g: Float, b: Float, a: Float) {
+        GLES20.glUseProgram(program)
+        quad.position(0)
+        GLES20.glVertexAttribPointer(aPosition, 2, GLES20.GL_FLOAT, false, 16, quad)
+        GLES20.glEnableVertexAttribArray(aPosition)
+        quad.position(2)
+        GLES20.glVertexAttribPointer(aTexCoord, 2, GLES20.GL_FLOAT, false, 16, quad)
+        GLES20.glEnableVertexAttribArray(aTexCoord)
+        GLES20.glUniform1f(uSolid, 1f)
+        GLES20.glUniform4f(uSolidColor, r, g, b, a)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glUniform1f(uSolid, 0f)
+        GLES20.glDisableVertexAttribArray(aPosition)
+        GLES20.glDisableVertexAttribArray(aTexCoord)
     }
 
     fun release() {
@@ -103,10 +125,13 @@ class FrameProgram {
             uniform float uBlur;
             uniform float uRounded;
             uniform float uRadius;
+            uniform float uSolid;
+            uniform vec4 uSolidColor;
 
             vec4 sample(vec2 uv) { return texture2D(uTexture, uv); }
 
             void main() {
+                if (uSolid > 0.5) { gl_FragColor = uSolidColor; return; }
                 vec4 c = sample(vTexCoord);
                 if (uBlur > 0.001) {
                     // Radial lens-style blur: center stays sharp, edges soften.

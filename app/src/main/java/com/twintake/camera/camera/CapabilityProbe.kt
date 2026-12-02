@@ -24,6 +24,7 @@ data class LensCapabilities(
     val hasFlash: Boolean,
     val hasOis: Boolean,
     val hasVideoEis: Boolean,
+    val hasPreviewStabilization: Boolean,   // CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION (API 33+)
     val hasManualSensor: Boolean,
     val hasManualPostProcessing: Boolean,
     val isoRange: IntRange,
@@ -110,8 +111,10 @@ object CapabilityProbe {
 
         val ois = ch.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
             ?.contains(CameraCharacteristics.LENS_OPTICAL_STABILIZATION_MODE_ON) == true
-        val eis = ch.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
-            ?.contains(CameraCharacteristics.CONTROL_VIDEO_STABILIZATION_MODE_ON) == true
+        val eisModes = ch.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES) ?: IntArray(0)
+        val eis = eisModes.contains(CameraCharacteristics.CONTROL_VIDEO_STABILIZATION_MODE_ON)
+        val previewStab = Build.VERSION.SDK_INT >= 33 &&
+            eisModes.contains(CameraCharacteristics.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION)
         val flash = ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
 
         val iso = ch.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
@@ -128,7 +131,7 @@ object CapabilityProbe {
         return LensCapabilities(
             id = id, front = facing, sensorOrientation = orientation, sensorPixelSize = active,
             zoomMin = zoomMin, zoomMax = zoomMax, hasZoomRatio = hasZoomRatio,
-            hasFlash = flash, hasOis = ois, hasVideoEis = eis,
+            hasFlash = flash, hasOis = ois, hasVideoEis = eis, hasPreviewStabilization = previewStab,
             hasManualSensor = manualSensor, hasManualPostProcessing = manualPost,
             isoRange = (iso?.lower ?: 100)..(iso?.upper ?: 3200),
             exposureRangeNs = (exp?.lower ?: 1_000L)..(exp?.upper ?: 1_000_000_000L),
@@ -191,9 +194,13 @@ object CapabilityProbe {
     /** Pick the camera stream size that feeds the GL pipeline for the chosen outputs. */
     fun chooseStreamSize(lens: LensCapabilities, need4k: Boolean, fps: Int): Size {
         val target = if (need4k) 3840 to 2880 else 1920 to 1440
+        // The crop math assumes a landscape sensor buffer (width >= height). Prefer landscape
+        // sizes so a device that also lists portrait orientations can't feed a rotated buffer.
+        val landscape = lens.videoSizes.filter { it.width >= it.height }
+        val pool = landscape.ifEmpty { lens.videoSizes }
         // Prefer a 4:3-ish stream big enough for full-height portrait + full-width landscape.
-        val candidates = lens.videoSizes.filter { it.width >= target.first && it.height >= target.second }
+        val candidates = pool.filter { it.width >= target.first && it.height >= target.second }
         val byFps = candidates.filter { (lens.maxFpsBySize[it] ?: 30) >= fps }
-        return (byFps.ifEmpty { candidates }.ifEmpty { lens.videoSizes }).firstOrNull() ?: Size(1920, 1080)
+        return (byFps.ifEmpty { candidates }.ifEmpty { pool }).firstOrNull() ?: Size(1920, 1080)
     }
 }

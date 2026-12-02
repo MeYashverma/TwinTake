@@ -63,6 +63,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
             SwitchRow("Grid (3x3)", settings.overlayGrid) { v -> viewModel.update { it.copy(overlayGrid = v) } }
             SwitchRow("Crosshair (+)", settings.overlayCrosshair) { v -> viewModel.update { it.copy(overlayCrosshair = v) } }
             SwitchRow("Level line", settings.overlayLevel) { v -> viewModel.update { it.copy(overlayLevel = v) } }
+            SwitchRow("Framing guides (9:16 / 16:9)", settings.overlayFraming) { v -> viewModel.update { it.copy(overlayFraming = v) } }
 
             Section("Preview & video rotation")
             SelectorRow(listOf(0, 90, 180, 270), settings.rotationOffset, { if (it == 0) "Auto" else "+${it}°" }) { v -> viewModel.update { it.copy(rotationOffset = v) } }

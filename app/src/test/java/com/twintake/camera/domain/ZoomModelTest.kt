@@ -66,8 +66,8 @@ class ZoomModelTest {
 
     @Test
     fun pipTrackerThreshold() {
-        assertFalse(ZoomModel.showPipTracker(15f))
-        assertTrue(ZoomModel.showPipTracker(15.1f))
+        assertFalse(ZoomModel.showPipTracker(14.9f))
+        assertTrue(ZoomModel.showPipTracker(15f))
         assertTrue(ZoomModel.showPipTracker(100f))
     }
 

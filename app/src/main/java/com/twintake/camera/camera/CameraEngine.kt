@@ -114,6 +114,10 @@ class CameraEngine(
     private fun createSession(camera: CameraDevice, surface: Surface, front: Boolean) {
         try {
             val builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply { addTarget(surface) }
+            // Stabilization is a session parameter on many HALs; set it before configuration so the
+            // first frames are already stabilized (no reconfigure glitch at 4K60).
+            val stabLens = if (front) caps.front else (lens ?: caps.back)
+            stabLens?.let { applyStabilization(builder, it) }
             val output = OutputConfiguration(surface)
             val config = SessionConfiguration(SessionConfiguration.SESSION_REGULAR, listOf(output), executor,
                 object : CameraCaptureSession.StateCallback() {
@@ -128,6 +132,7 @@ class CameraEngine(
                         onError?.invoke("Couldn't configure the camera session")
                     }
                 })
+            runCatching { config.setSessionParameters(builder.build()) }
             camera.createCaptureSession(config)
         } catch (e: Exception) {
             onError?.invoke("Session failed: ${e.message}")
@@ -147,10 +152,7 @@ class CameraEngine(
     private fun applyFrontDefaults(builder: CaptureRequest.Builder) {
         builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
         builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(fps, fps))
-        val f = caps.front
-        if (f?.hasVideoEis == true && stabilization) {
-            builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON)
-        }
+        caps.front?.let { applyStabilization(builder, it) }
     }
 
     private fun applyStabilization(builder: CaptureRequest.Builder, l: LensCapabilities) {
@@ -159,13 +161,22 @@ class CameraEngine(
             builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF)
             return
         }
-        // Prefer hardware video EIS; many HALs reject OIS+EIS together, so fall back to OIS alone.
-        if (l.hasVideoEis) {
-            builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON)
-            builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF)
-        } else if (l.hasOis) {
-            builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
-            builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)
+        // Prefer PREVIEW_STABILIZATION (API 33+): it warps the stream we feed to GL and lets the
+        // HAL combine hardware + software stabilization, overriding OIS. Fall back to classic ON,
+        // then OIS alone. This is set at every resolution/fps; where the HAL can't stabilize 4K60
+        // it reports OFF and the gyro EIS crop (GyroStabilizer -> GL warp) keeps footage steady.
+        when {
+            l.hasPreviewStabilization && Build.VERSION.SDK_INT >= 33 -> {
+                builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION)
+            }
+            l.hasVideoEis -> {
+                builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON)
+                builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF)
+            }
+            l.hasOis -> {
+                builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+                builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)
+            }
         }
     }
 

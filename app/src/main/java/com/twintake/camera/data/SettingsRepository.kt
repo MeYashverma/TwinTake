@@ -27,6 +27,7 @@ data class AppSettings(
     val overlayGrid: Boolean = false,
     val overlayCrosshair: Boolean = false,
     val overlayLevel: Boolean = true,
+    val overlayFraming: Boolean = true,
     val horizonLock: Boolean = true,
     val zoomLock: Boolean = false,
     /** Extra clockwise rotation applied to preview + recordings (device calibration). 0 = auto. */
@@ -60,6 +61,7 @@ class SettingsRepository(private val context: Context) {
         val grid = booleanPreferencesKey("grid")
         val cross = booleanPreferencesKey("cross")
         val level = booleanPreferencesKey("level")
+        val framing = booleanPreferencesKey("framing")
         val horizon = booleanPreferencesKey("horizon")
         val zoomLock = booleanPreferencesKey("zoom_lock")
         val rotationOffset = intPreferencesKey("rotation_offset")
@@ -99,6 +101,7 @@ class SettingsRepository(private val context: Context) {
             p[Keys.grid] = next.overlayGrid
             p[Keys.cross] = next.overlayCrosshair
             p[Keys.level] = next.overlayLevel
+            p[Keys.framing] = next.overlayFraming
             p[Keys.horizon] = next.horizonLock
             p[Keys.zoomLock] = next.zoomLock
             p[Keys.rotationOffset] = next.rotationOffset
@@ -134,6 +137,7 @@ class SettingsRepository(private val context: Context) {
             overlayGrid = p[Keys.grid] ?: false,
             overlayCrosshair = p[Keys.cross] ?: false,
             overlayLevel = p[Keys.level] ?: true,
+            overlayFraming = p[Keys.framing] ?: true,
             horizonLock = p[Keys.horizon] ?: true,
             zoomLock = p[Keys.zoomLock] ?: false,
             rotationOffset = p[Keys.rotationOffset] ?: 0,
