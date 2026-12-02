@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
@@ -127,6 +128,17 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
 
             // Persistent preview surfaces, positioned by layout. Always composed -> no black frames.
             PreviewStage(state, viewModel, stage, screenW, screenH, frontBack, pip)
+
+            // Readability scrims (Iteration 19): soft top/bottom gradients so HUD controls stay legible
+            // over bright scenes without a heavy opaque bar. Non-interactive; sit above preview, below bars.
+            Box(
+                Modifier.align(Alignment.TopCenter).fillMaxWidth().height(110.dp)
+                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.45f), Color.Transparent))),
+            )
+            Box(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(230.dp)
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f)))),
+            )
 
             Column(Modifier.fillMaxSize().displayCutoutPadding().statusBarsPadding().navigationBarsPadding()) {
                 TopBar(

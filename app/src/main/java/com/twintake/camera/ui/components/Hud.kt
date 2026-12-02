@@ -21,7 +21,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import com.twintake.camera.ui.theme.CameraSurface
+import com.twintake.camera.ui.components.liquidGlass
 import com.twintake.camera.ui.theme.HudNumberStyle
 import com.twintake.camera.ui.theme.Muted
 import com.twintake.camera.ui.theme.OnCamera
@@ -39,14 +39,14 @@ fun HudIconButton(
 ) {
     Box(
         modifier = modifier
-            .size(48.dp)
+            .size(40.dp)
             .clip(CircleShape)
-            .background(if (active) CameraSurface else Color.Transparent)
+            .background(if (active) Color.White.copy(alpha = 0.14f) else Color.Transparent)
             .clickable(enabled = enabled, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = null, tint = if (enabled) tint else Muted.copy(alpha = 0.4f), modifier = Modifier.size(22.dp))
+        Icon(icon, contentDescription = null, tint = if (enabled) tint else Muted.copy(alpha = 0.4f), modifier = Modifier.size(20.dp))
     }
 }
 
@@ -60,8 +60,7 @@ fun HudPill(
 ) {
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(CameraSurface.copy(alpha = 0.85f))
+            .liquidGlass(RoundedCornerShape(50))
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -77,8 +76,7 @@ fun HudPill(
 fun Banner(text: String, modifier: Modifier = Modifier, color: Color = com.twintake.camera.ui.theme.WarnAmber, onDismiss: (() -> Unit)? = null) {
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(CameraSurface.copy(alpha = 0.95f))
+            .liquidGlass(RoundedCornerShape(12.dp))
             .then(if (onDismiss != null) Modifier.clickable(onClick = onDismiss) else Modifier)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

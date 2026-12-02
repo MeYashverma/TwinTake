@@ -36,6 +36,7 @@ import com.twintake.camera.domain.TimeFormat
 import com.twintake.camera.ui.camera.CameraUiState
 import com.twintake.camera.ui.camera.PreviewLayout
 import com.twintake.camera.ui.components.HudIconButton
+import com.twintake.camera.ui.components.liquidGlass
 import com.twintake.camera.ui.theme.CameraSurface
 import com.twintake.camera.ui.theme.HudNumberStyle
 import com.twintake.camera.ui.theme.Muted
@@ -103,8 +104,7 @@ fun BottomControls(
             if (state.lensMode == LensMode.FRONT_BACK) {
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(CameraSurface.copy(alpha = 0.85f))
+                        .liquidGlass(RoundedCornerShape(50))
                         .clickable(onClick = onCycleAspect)
                         .padding(horizontal = 14.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -141,7 +141,7 @@ private fun ShutterButton(state: CameraUiState, onClick: () -> Unit) {
 @Composable
 private fun LensModeToggle(mode: LensMode, concurrentSupported: Boolean, onSelect: (LensMode) -> Unit) {
     Row(
-        modifier = Modifier.clip(RoundedCornerShape(50)).background(CameraSurface.copy(alpha = 0.85f)).padding(3.dp),
+        modifier = Modifier.liquidGlass(RoundedCornerShape(50)).padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         for (m in listOf(LensMode.SINGLE, LensMode.FRONT_BACK)) {
@@ -171,8 +171,7 @@ fun RecordingStatus(state: CameraUiState, onStop: () -> Unit, modifier: Modifier
     if (!state.isRecording) return
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(CameraSurface.copy(alpha = 0.9f))
+            .liquidGlass(RoundedCornerShape(50))
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),

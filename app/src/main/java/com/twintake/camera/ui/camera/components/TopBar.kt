@@ -43,23 +43,19 @@ fun TopBar(
 ) {
     val res = state.resolved
     Row(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        // Compact icon/badge status (Iteration 18): small resolution + fps badges instead of one wide
-        // pill, freeing horizontal space. Tapping either opens the format drawer.
+        // Compact icon/badge status (Iteration 18/19): small resolution + fps badges instead of one wide
+        // pill, freeing horizontal space so every action icon (incl. Settings) stays visible.
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier.clickable(onClick = onFormatDrawer),
         ) {
             StatusBadge(text = res.portrait.label, accent = true)
             StatusBadge(text = "${res.fps}", suffix = "fps")
-            androidx.compose.material3.Icon(
-                Icons.Filled.KeyboardArrowDown, null,
-                tint = com.twintake.camera.ui.theme.Muted, modifier = Modifier.size(14.dp),
-            )
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             HudIconButton(
