@@ -80,10 +80,25 @@ class GyroStabilizer(context: Context) : SensorEventListener {
         sensorThread = t
         val h = Handler(t.looper)
         sensorHandler = h
-        gyroSensor?.let { sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_FASTEST, h) }
-        rotationSensor?.let { sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_FASTEST, h) }
+        registerSafe(gyroSensor, h)
+        registerSafe(rotationSensor, h)
         running = true
         rvInit = false; gyroInit = false; lastRvNs = 0L; lastGyroNs = 0L
+    }
+
+    /**
+     * Register at FASTEST for low-latency EIS. On API 31+ sampling >200 Hz needs the (install-time)
+     * HIGH_SAMPLING_RATE_SENSORS permission; if a ROM still denies it, registerListener throws
+     * SecurityException — fall back to SENSOR_DELAY_GAME (~50 Hz, ample for stabilization) so the
+     * gyro can never crash openCamera(). The fallback is itself guarded so start() never throws.
+     */
+    private fun registerSafe(sensor: Sensor?, h: Handler) {
+        if (sensor == null) return
+        try {
+            sensorManager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_FASTEST, h)
+        } catch (e: SecurityException) {
+            runCatching { sensorManager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME, h) }
+        }
     }
 
     fun stop() {
