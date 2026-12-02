@@ -362,6 +362,31 @@ Confirmed root causes + fixes (commits 6004626, 09f2dcc, 58398f6, +reliability/d
   (assembleDebug+testDebugUnitTest pipefail, compile-errors step skipped). 153 tests (+4 GuideMap pan-clamp).
   Device checklist in TESTING.md "Iteration 16" is mandatory for completion.
 
+## Iteration 17 — liquid glass + arc zoom + Samsung map + Photographic Styles (2026-12-02), PR#2 open, 168 local tests
+1. **4K continued**: timing path re-verified correct (sensor-ts PTS, EGL presentation time, FPS lock,
+   TEMPLATE_RECORD). Remaining risk = encoder warm-up/throughput drops. Added KEY_OPERATING_RATE + immediate
+   PARAMETER_KEY_REQUEST_SYNC_FRAME (first IDR prompt) on top of Iter16 low-latency+coalescing+diagnostics.
+   STILL [needs device]; NOT claimed fixed. Acceptance = TwinTakeRec log set (first-frame delay ~1 period,
+   glDropped~0, videoFrames~expected).
+2. **Photographic Styles**: domain PhotographicStyle (presets standard/amber/glow/vibrant/rich/cool/rose/mono;
+   StyleGrade warmth/tint/sat/contrast/bright in [-1,1]; resolve=preset+padDelta+undertoneDelta clamped).
+   GL FrameProgram setGrade (5 uniforms) applied to ALL texture draws (preview+encoders, WYSIWYG), never solid
+   overlays; neutral=no-op. StylesSheet = 2D dot pad (x warmth,y tone) + undertone slider + preset chips, glass.
+   TopBar palette button toggles. VM style setters; RenderParams.style.
+3. **Arc zoom ruler**: ArcZoomMath (log zoom<->t, concave-up arcY center lowest, ticks/labelU) + ArcZoomSlider
+   (Canvas tick arc + red indicator rides arc, horizontal drag scrubs right=in). ZoomBar = glass zoom-value pill
+   + ArcZoomSlider(presets=empty) + glass preset row. Replaced auto-hide DialSlider in ZoomBar (DialSlider still
+   used by ManualDrawer).
+4. **Samsung zoom map restyle**: drawGuideMap now WHITE framing rect + thin white quadrant cross grid + small
+   white center dot (was yellow). GuideMapWindow adds hand (PanTool) drag icon top-left + expand top-right.
+   Real-crop math + tap/drag/expand unchanged from Iter16.
+5. **Liquid glass**: ui/components/LiquidGlass.kt (Modifier.liquidGlass = shadow+clip+translucent dark base+
+   vertical white gradient+rim border; GlassPanel; GlassIconButton circular). Applied to zoom pill, ManualDrawer,
+   StylesSheet. NO true backdrop blur (cross-API) — gradient+rim reads as glass.
+6. **Icon language**: Overlays.ViewfinderCorners (4 thin L brackets) on slot A; badge glass pills; GlassIconButton.
+- Constraints: PR#2 open (no merge/release). NO device: ALL visual/4K claims [needs device]; green CI(168) NOT
+  acceptance. commit e778c3d +docs. CI 46900464007 SUCCESS. +PhotographicStyleTest(8)+ArcZoomMathTest(7).
+
 ## Domain Behavior Guardrails
 1. **[2026-12-01] Dual-format crop rule (ContentCam parity)**: portrait = full sensor height,
    width=height×9/16; landscape = full sensor width, height=width×9/16. Neither is a crop of the

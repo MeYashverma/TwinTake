@@ -187,3 +187,19 @@ Camera2 (front, concurrent mode) ──SurfaceTexture(OES)─┤
   `uResolution` + pixel radius) with a transparent clear for floating windows → alpha-0 corners reveal
   the main `SurfaceView`. `clipToOutline` removed from the mini; `setOverlayRadii` keeps GL radius ==
   Compose border; Split panels square. `drawSolid` resets `uRounded` so overlays aren't SDF-clipped.
+
+## Iteration 17 additions (2026-12-02)
+
+- **Photographic Styles (`domain/PhotographicStyle.kt`, `gl/Shaders.kt`)**: bounded `StyleGrade`
+  (warmth/tint/sat/contrast/bright) resolved from preset + 2D pad + undertone; `FrameProgram.setGrade`
+  applies it to every texture draw (preview + encoders, WYSIWYG), never to solid overlays. `StylesSheet`
+  (glass) with dot pad / undertone slider / presets; TopBar palette toggle.
+- **Arc zoom ruler (`domain/ArcZoomMath.kt`, `ui/components/ArcZoomSlider.kt`)**: log zoom↔t, concave-up
+  tick arc, red indicator; horizontal drag scrubs. `ZoomBar` = glass zoom pill + arc + glass preset row.
+- **Liquid glass (`ui/components/LiquidGlass.kt`)**: `liquidGlass` modifier + `GlassPanel` +
+  `GlassIconButton` (translucent gradient + rim + shadow; no universal backdrop blur). Applied to zoom
+  pill, manual drawer, styles sheet.
+- **Samsung zoom map + icon language**: `drawGuideMap` white rect + thin quadrant grid + center dot;
+  `GuideMapWindow` hand icon; `Overlays.ViewfinderCorners` bracket frame on the main view.
+- **4K warm-up (`record/VideoEncoder.kt`)**: `KEY_OPERATING_RATE` + immediate sync-frame request so the
+  first IDR emits promptly. **[needs device]** for acceptance.

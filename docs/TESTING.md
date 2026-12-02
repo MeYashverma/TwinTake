@@ -2,15 +2,15 @@
 
 ## Automated (run on every push via `.github/workflows/build.yml`)
 - `:app:assembleDebug` — full Compose + Camera2 + GL + MediaCodec compile, APK artifact.
-- `:app:testDebugUnitTest` — 153 domain tests (crop geometry + center-crop aspect + exact UV cover-fit,
+- `:app:testDebugUnitTest` — 168 domain tests (crop geometry + center-crop aspect + exact UV cover-fit,
   zoom split, format fallbacks, bitrates/storage, white balance, EIS clamp + rate-independent damping,
   manual mapping, filenames, trim, time formatting, orientation + effective aspect rotation,
   guide-map real-crop + tap mapping + crop-pan clamp, start-sync origin anchor, gravity level, PiP
-  bounds, Front/Back aspects).
+  bounds, Front/Back aspects, Photographic Styles grade, arc-zoom ruler geometry).
 
 ## Local sandbox verification (this environment)
 - Domain logic compiled + executed with a JDK (PyPI `jdk4py`) + Kotlin compiler (embedded in the
-  Kotlin Jupyter wheel) against a JUnit-compatible harness: **153/153 pass**.
+  Kotlin Jupyter wheel) against a JUnit-compatible harness: **168/168 pass**.
 - Framework code (`camera/`, `gl/`, `record/`, `data/TakeRepository`) compile-checked against AOSP
   `android.jar` (API 35). Caught + fixed a real API-name bug (`LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION`).
 - Compose UI cannot compile locally (androidx artifacts unreachable); CI is authoritative for it.
@@ -306,6 +306,37 @@ Run on a recent flagship (concurrent + 4K60 capable) AND a mid-range phone (fall
       viewfinder space; sane orientation layouts; no decorative grid/blur/glass added.
 - [ ] Mic audio + A/V sync, manual controls, autofocus, dual-output, mirror preview, zoom, PiP/Split,
       lifecycle, orientation, finalization — all still work (no regressions from the GL/encoder changes).
+
+## Iteration 17 device checklist (all [needs device] — no device in this sandbox)
+
+> Iteration 17 adds the liquid-glass design language, the curved arc zoom ruler, the Samsung-style zoom
+> map, the iOS-style Photographic Styles tuner, and a pro-camera icon language, plus a 4K encoder
+> warm-up improvement. **Green CI (168 tests) is NOT acceptance** — verify on a physical phone.
+
+### 4K recording (continued)
+- [ ] Repeat the Iter-16 P1 moving-object start test at 4K30/4K60. `adb logcat -s TwinTakeRec`:
+      `first video frame delayMs` should now be ≈1 frame period (the immediate sync-frame request +
+      `KEY_OPERATING_RATE` target the warm-up). `glDropped` ≈ 0, `videoFrames ≈ expected`, A/V in sync.
+- [ ] If 4K STILL drops/fast-forwards, capture the full log set + ffprobe first/middle/last 5 s and
+      report the numbers — the fix is not proven and must be revisited with that data.
+
+### Zoom UI (Samsung map + arc ruler)
+- [ ] At ≥15×: floating wide overview with a WHITE framing rectangle + thin quadrant grid + hand icon;
+      rect shrinks with zoom and moves with the real crop; tap-to-recenter / drag / expand still work.
+- [ ] Curved arc ruler scrubs zoom smoothly (right = in), red indicator rides the arc; glass preset row
+      jumps; glass zoom-value pill shows e.g. "30.0x". No overlap with Record / map.
+
+### Photographic Styles
+- [ ] Open the palette button: glass tuner with 2D dot pad + undertone slider + presets. Dragging the
+      pad / slider and switching presets visibly grades the LIVE preview AND the recording (WYSIWYG).
+      Standard + centered pad + 0 undertone = neutral (no change). Mono = black & white. Grade persists
+      across record start/stop; no frame drops or encoder restarts when adjusting.
+
+### Liquid glass / icons / regression
+- [ ] Glass panels (zoom pill, manual drawer, styles sheet) read as translucent glass over the live
+      preview; bracket viewfinder corners visible; no readability loss on bright scenes.
+- [ ] Mic/A/V sync, manual controls, AF, dual output, PiP/Split, orientation, lifecycle, finalization —
+      all still work (no regression from the GL grade / UI changes).
 
 ## Known limits to confirm are graceful (not crashes)
 - MP4 after process crash → orphaned pending items cleaned on next launch (no corrupt gallery file).
