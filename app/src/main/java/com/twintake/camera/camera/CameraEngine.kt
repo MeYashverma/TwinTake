@@ -179,7 +179,7 @@ class CameraEngine(
     private fun applyBackDefaults(builder: CaptureRequest.Builder) {
         val l = lens ?: return
         builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
-        builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(fps, fps))
+        lockFps(builder, l)
         applyStabilization(builder, l)
         applyZoom(builder, l)
         applyManual(builder, l)
@@ -188,8 +188,17 @@ class CameraEngine(
 
     private fun applyFrontDefaults(builder: CaptureRequest.Builder) {
         builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
-        builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(fps, fps))
-        caps.front?.let { applyStabilization(builder, it) }
+        caps.front?.let { lockFps(builder, it); applyStabilization(builder, it) }
+    }
+
+    /**
+     * Lock CONTROL_AE_TARGET_FPS_RANGE to the exact selected frame rate when the device offers a
+     * fixed [fps, fps] range (else the tightest range that still reaches fps). A fixed range stops
+     * auto-exposure from lengthening frames and dropping FPS mid-recording in low light.
+     */
+    private fun lockFps(builder: CaptureRequest.Builder, l: LensCapabilities) {
+        val r = l.bestFpsRange(fps)
+        builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(r.first, r.second))
     }
 
     private fun applyStabilization(builder: CaptureRequest.Builder, l: LensCapabilities) {
@@ -208,7 +217,13 @@ class CameraEngine(
             }
             l.hasVideoEis -> {
                 builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON)
-                builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF)
+                // OIS complements EIS (optical absorbs high-frequency shake, EIS the low-frequency
+                // drift). Enable both only when the lens actually reports OIS, so we never set an
+                // unsupported key that could make the HAL silently disable stabilization.
+                builder.set(
+                    CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                    if (l.hasOis) CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON else CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF,
+                )
             }
             l.hasOis -> {
                 builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)

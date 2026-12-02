@@ -64,4 +64,31 @@ class EisMathTest {
         assertTrue(EisMath.maxRotationForMargin(0.2f) > EisMath.maxRotationForMargin(0.1f))
         assertTrue(EisMath.maxRotationForMargin(0.12f) > 0f)
     }
+
+    @Test
+    fun timeConstantGrowsWithZoomAndUltra() {
+        val base = EisMath.timeConstantSeconds(1f, false, false)
+        val mid = EisMath.timeConstantSeconds(20f, false, false)
+        val high = EisMath.timeConstantSeconds(80f, false, false)
+        assertTrue(mid > base)
+        assertTrue(high > mid)
+        assertTrue(EisMath.timeConstantSeconds(1f, false, true) > base)   // ultra smooths harder
+        assertTrue(EisMath.timeConstantSeconds(80f, true, false) >= high) // zoom-lock damping
+    }
+
+    @Test
+    fun alphaForDtIsRateIndependent() {
+        val tau = 0.3f
+        val aFast = EisMath.alphaForDt(0.005f, tau)   // 200 Hz
+        val aSlow = EisMath.alphaForDt(0.02f, tau)    // 50 Hz
+        assertTrue(aFast in 0f..1f)
+        assertTrue(aSlow > aFast)                      // higher rate -> smaller per-sample alpha
+        assertEquals(0f, EisMath.alphaForDt(0f, tau), 1e-6f)
+        // Same elapsed time (5 s) converges to the same value regardless of sample rate.
+        var vFast = 0f
+        var vSlow = 0f
+        repeat(1000) { vFast = EisMath.lowPass(vFast, 1f, aFast) }
+        repeat(250) { vSlow = EisMath.lowPass(vSlow, 1f, aSlow) }
+        assertEquals(vFast, vSlow, 0.02f)
+    }
 }

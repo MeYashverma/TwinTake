@@ -166,23 +166,24 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         render.setPreviewSurfaces(a, b)
     }
 
+    // Idempotent: a SurfaceView resize on layout toggle re-delivers the SAME Surface object; skip the
+    // re-attach so the GL pipeline keeps running uninterrupted (zero black frames).
     fun attachPreviewA(surface: android.view.Surface?) {
+        if (surface === previewASurface) return
         previewASurface = surface
         render.setPreviewSurfaces(previewASurface, previewBSurface)
     }
 
     fun attachPreviewB(surface: android.view.Surface?) {
+        if (surface === previewBSurface) return
         previewBSurface = surface
         render.setPreviewSurfaces(previewASurface, previewBSurface)
     }
 
-    /** Layout Switcher: PiP (full-screen + floating mini) <-> Split (two centered panels). */
+    /** Layout Switcher (and the PiP expand icon): PiP <-> Split, in both camera modes. */
     fun toggleLayout() {
         _state.update { it.copy(layout = if (it.layout == PreviewLayout.PIP) PreviewLayout.SPLIT else PreviewLayout.PIP) }
     }
-
-    /** Expand/swap the PiP mini into the main view (and vice versa). */
-    fun swapPreview() = _state.update { it.copy(previewSwapped = !it.previewSwapped) }
 
     fun setPermission(granted: Boolean) {
         _state.update { it.copy(hasPermission = granted) }
@@ -523,6 +524,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val warp = if (::gyro.isInitialized) gyro.warp else com.twintake.camera.camera.EisWarp()
                 gyro.totalZoom = displayZoom
+                gyro.ultra = s.settings.ultraStabilization
+                gyro.horizonLock = s.settings.horizonLock
+                gyro.zoomLock = s.settings.zoomLock
                 // Reserve crop headroom for the EIS warp / horizon roll so edges never show.
                 val eisActive = s.settings.stabilization && ::gyro.isInitialized && gyro.available
                 val eisInset = if (eisActive) EisMath.margin(s.settings.horizonLock, ZoomModel.zoomLockActive(displayZoom, s.settings.zoomLock)) else 0f
@@ -548,7 +552,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     rotationOffset = s.settings.rotationOffset,
                     trackerActive = ZoomModel.showPipTracker(displayZoom) && !frontBack,
                     trackerZoomFraction = 1f / displayZoom.coerceAtLeast(1f),
-                    previewSwapped = s.previewSwapped,
                 )
                 _state.update {
                     it.copy(

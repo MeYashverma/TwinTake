@@ -53,6 +53,10 @@ class RenderThread {
     @Volatile private var streamH = 1440
     @Volatile private var pendingA: Surface? = null
     @Volatile private var pendingB: Surface? = null
+    // The Android Surface currently bound to each preview EGL window. Tracked so a layout toggle that
+    // only RESIZES a surface (same Surface object) does not destroy/recreate it -> zero black frames.
+    private var previewASurface: Surface? = null
+    private var previewBSurface: Surface? = null
 
     var onError: ((String) -> Unit)? = null
 
@@ -69,8 +73,8 @@ class RenderThread {
                     setOnFrameAvailableListener({ handler.post { drawFrame() } }, handler)
                 }
                 backSurface = Surface(backSt)
-                pendingA?.let { previewA = WindowSurface(core!!, it) }
-                pendingB?.let { previewB = WindowSurface(core!!, it) }
+                pendingA?.let { previewA = WindowSurface(core!!, it); previewASurface = it }
+                pendingB?.let { previewB = WindowSurface(core!!, it); previewBSurface = it }
             } catch (e: Exception) {
                 onError?.invoke("GL init failed: ${e.message}")
             } finally {
@@ -114,14 +118,23 @@ class RenderThread {
         if (::handler.isInitialized) handler.post { releaseFrontInternal() }
     }
 
-    /** Attach the two live preview surfaces (A = portrait/back, B = landscape/front). */
+    /**
+     * Attach the two live preview surfaces (A = portrait/back, B = landscape/front). Idempotent per
+     * slot: if the same Surface object is passed again (e.g. a SurfaceView resize on layout toggle),
+     * the existing EGL window is kept — its size is re-queried each frame in makeCurrent — so the
+     * camera/GL pipeline keeps running with no black frames. Only a genuinely new Surface recreates.
+     */
     fun setPreviewSurfaces(a: Surface?, b: Surface?) {
         if (!::handler.isInitialized) { pendingA = a; pendingB = b; return }
         handler.post {
-            previewA?.release(); previewA = null
-            previewB?.release(); previewB = null
-            if (a != null) previewA = WindowSurface(core!!, a)
-            if (b != null) previewB = WindowSurface(core!!, b)
+            if (a !== previewASurface) {
+                previewA?.release(); previewA = null; previewASurface = a
+                if (a != null && core != null) previewA = WindowSurface(core!!, a)
+            }
+            if (b !== previewBSurface) {
+                previewB?.release(); previewB = null; previewBSurface = b
+                if (b != null && core != null) previewB = WindowSurface(core!!, b)
+            }
         }
     }
 
@@ -135,6 +148,10 @@ class RenderThread {
         }
     }
 
+    // Frame pacing: this runs on the GL thread, driven directly by SurfaceTexture.onFrameAvailable
+    // (one draw per captured frame, no polling). Each output's eglPresentationTimeANDROID is set to
+    // the frame timestamp — the sensor timestamp for previews, and the recorder-clock-mapped PTS for
+    // encoders — so SurfaceFlinger / MediaCodec pace frames steadily with no stutter.
     private fun drawFrame() {
         val prog = program ?: return
         val st = backSt ?: return
@@ -159,14 +176,13 @@ class RenderThread {
             }
             // Live previews (always, independent of recording AND of whether the landscape FILE is
             // enabled — the PiP/Split mini always shows the 16:9 crop so the layout never goes blank).
-            // The zoom tracker rides on whichever surface is the main view (A normally, B when swapped).
-            val trackerOnA = p.trackerActive && !p.previewSwapped
-            val trackerOnB = p.trackerActive && p.previewSwapped
-            previewA?.let { drawBack(it, prog, p.portraitCrop, p.rotationPortrait, p, ts, tracker = trackerOnA) }
+            // The zoom tracker rides on the main portrait view (A); the 16:9 / front mini (B) never
+            // carries it, so the two never collide.
+            previewA?.let { drawBack(it, prog, p.portraitCrop, p.rotationPortrait, p, ts, tracker = p.trackerActive) }
             if (frontReady) {
                 previewB?.let { drawFront(it, prog, p, ts) }
             } else {
-                previewB?.let { drawBack(it, prog, p.landscapeCrop, p.rotationLandscape, p, ts, tracker = trackerOnB) }
+                previewB?.let { drawBack(it, prog, p.landscapeCrop, p.rotationLandscape, p, ts, tracker = false) }
             }
         } catch (e: Exception) {
             onError?.invoke("Render error: ${e.message}")
@@ -181,7 +197,10 @@ class RenderThread {
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-        val tex = TexTransform.build(backMat, crop, rotation, p.glScale, p.eisDx, p.eisDy, p.rollDeg, p.mirror, p.eisInset, p.rotationOffset)
+        // Center-crop to the surface's exact aspect so the image is never stretched/squashed,
+        // regardless of how the surface is sized (circles stay round in both 9:16 and 16:9).
+        val aspectCrop = CropGeometry.coverToAspect(crop, p.sensorW, p.sensorH, rotation + p.rotationOffset, win.width, win.height)
+        val tex = TexTransform.build(backMat, aspectCrop, rotation, p.glScale, p.eisDx, p.eisDy, p.rollDeg, p.mirror, p.eisInset, p.rotationOffset)
         prog.draw(backTex, tex, 1f / p.sensorW, 1f / p.sensorH, p.sharpen, p.blur, false, 0f)
         if (tracker) drawTracker(prog, win, p)
         win.swap(pts)
@@ -194,21 +213,26 @@ class RenderThread {
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-        val tex = TexTransform.build(frontMat, TexTransform.FULL, p.frontRotation, 1f, 0f, 0f, 0f, p.frontMirror, 0f, p.rotationOffset)
+        val aspectCrop = CropGeometry.coverToAspect(TexTransform.FULL, 1280, 720, p.frontRotation + p.rotationOffset, win.width, win.height)
+        val tex = TexTransform.build(frontMat, aspectCrop, p.frontRotation, 1f, 0f, 0f, 0f, p.frontMirror, 0f, p.rotationOffset)
         prog.draw(frontTex, tex, 1f / 1280f, 1f / 720f, 0f, 0f, false, 0f)
         win.swap(pts)
     }
 
     /**
-     * Zoom mini viewfinder (preview only, never recorded): the 1x wide feed in a top-left inset with
-     * a live tracking box marking the zoomed region. Appears at >=15x.
+     * Zoom mini viewfinder (preview only, never recorded): the 1x wide feed in a TOP-RIGHT inset with
+     * a live tracking box marking the zoomed region. Appears at >=15x. Upper-right keeps it clear of
+     * the 16:9 / front PiP mini, which sits middle-right above the zoom bar.
      */
     private fun drawTracker(prog: FrameProgram, win: WindowSurface, p: RenderParams) {
         val margin = (win.width * 0.04f).toInt().coerceAtLeast(8)
-        val bw = (win.width * 0.32f).toInt()
+        val bw = (win.width * 0.30f).toInt()
         val bh = (bw * p.sensorW.toFloat() / p.sensorH.toFloat()).toInt()   // upright sensor aspect
-        val x = margin
-        val y = win.height - bh - margin                                  // top-left in GL coords
+        val x = win.width - bw - margin                                   // top-right in GL coords
+        // Sit ~12% down from the surface top so the tracker clears the translucent top bar (the
+        // full-screen main extends behind it) and stays well above the middle-right PiP mini.
+        val topMargin = (win.height * 0.12f).toInt().coerceAtLeast(margin)
+        val y = win.height - bh - topMargin
         GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
         GLES20.glScissor(x, y, bw, bh)
         GLES20.glViewport(x, y, bw, bh)

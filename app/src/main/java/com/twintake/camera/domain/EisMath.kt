@@ -1,6 +1,7 @@
 package com.twintake.camera.domain
 
 import kotlin.math.abs
+import kotlin.math.exp
 
 /**
  * Software EIS math. The GL renderer warps texture coordinates inside a crop margin so handheld
@@ -30,6 +31,33 @@ object EisMath {
         zoomLock && totalZoom >= ZoomModel.ZOOM_LOCK_THRESHOLD -> 0.03f
         totalZoom >= ZoomModel.PIP_TRACKER_THRESHOLD -> 0.06f
         else -> 0.10f
+    }
+
+    /**
+     * Rate-independent smoothing time constant (seconds) for the gyro low-pass. A larger constant
+     * means a smoother camera path (more shake absorbed, more pan latency). Damping increases with
+     * zoom because shake is amplified optically; "Ultra" stabilization smooths harder still.
+     */
+    fun timeConstantSeconds(totalZoom: Float, zoomLock: Boolean, ultra: Boolean): Float {
+        val base = when {
+            zoomLock && totalZoom >= ZoomModel.ZOOM_LOCK_THRESHOLD -> 0.60f
+            totalZoom >= 50f -> 0.55f
+            totalZoom >= 10f -> 0.45f
+            totalZoom >= ZoomModel.PIP_TRACKER_THRESHOLD -> 0.35f
+            totalZoom >= 5f -> 0.30f
+            else -> 0.26f
+        }
+        return if (ultra) base * 1.5f else base
+    }
+
+    /**
+     * Per-sample low-pass alpha derived from the actual sample interval [dt] and a time constant
+     * [tau]: alpha = 1 - e^(-dt/tau). This keeps the smoothing identical regardless of sensor rate
+     * (FASTEST vs GAME), so high-rate gyro doesn't accidentally under-smooth.
+     */
+    fun alphaForDt(dt: Float, tau: Float): Float {
+        if (dt <= 0f || tau <= 0f) return 0f
+        return (1f - exp(-dt / tau)).coerceIn(0f, 1f)
     }
 
     /** Clamp a normalized warp offset so it never exposes outside the crop margin. */

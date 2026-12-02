@@ -33,7 +33,23 @@ data class LensCapabilities(
     val aeCompRange: IntRange,
     val videoSizes: List<Size>,         // PRIVATE output sizes, largest first
     val maxFpsBySize: Map<Size, Int>,
-)
+    val aeFpsRanges: List<Pair<Int, Int>> = emptyList(),   // CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES
+) {
+    /**
+     * Pick the AE target FPS range that best LOCKS the requested frame rate so auto-exposure can't
+     * silently drop FPS mid-recording. Prefer an exact [target, target]; otherwise the range whose
+     * lower bound is highest (closest to a lock) while still reaching target.
+     */
+    fun bestFpsRange(target: Int): Pair<Int, Int> {
+        if (aeFpsRanges.isEmpty()) return target to target
+        aeFpsRanges.firstOrNull { it.first == target && it.second == target }?.let { return it }
+        val capable = aeFpsRanges.filter { it.first <= target && it.second >= target }
+        if (capable.isNotEmpty()) {
+            return capable.sortedWith(compareByDescending<Pair<Int, Int>> { it.first }.thenBy { it.second }).first()
+        }
+        return aeFpsRanges.maxByOrNull { it.second } ?: (target to target)
+    }
+}
 
 data class DeviceCapabilities(
     val back: LensCapabilities?,
@@ -121,6 +137,8 @@ object CapabilityProbe {
         val exp = ch.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
         val step = ch.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)
         val aeRange = ch.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
+        val aeFpsRanges = ch.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+            ?.map { it.lower to it.upper } ?: emptyList()
 
         val fpsBySize = HashMap<Size, Int>()
         for (s in sizes.take(12)) {
@@ -137,7 +155,7 @@ object CapabilityProbe {
             exposureRangeNs = (exp?.lower ?: 1_000L)..(exp?.upper ?: 1_000_000_000L),
             aeCompStep = step?.toFloat() ?: (1f / 3f),
             aeCompRange = (aeRange?.lower ?: -6)..(aeRange?.upper ?: 6),
-            videoSizes = sizes, maxFpsBySize = fpsBySize,
+            videoSizes = sizes, maxFpsBySize = fpsBySize, aeFpsRanges = aeFpsRanges,
         )
     }
 

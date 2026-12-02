@@ -25,9 +25,7 @@ data class RenderParams(
     val frontRotation: Int = 270,
     // Per-device rotation calibration (deg), always applied on top of the computed orientation.
     val rotationOffset: Int = 0,
-    // Preview-only wide-angle zoom tracker shown past the zoom threshold.
+    // Preview-only wide-angle zoom tracker shown past the zoom threshold (top-right of the main view).
     val trackerActive: Boolean = false,
     val trackerZoomFraction: Float = 1f,   // 1/zoom: size of the zoomed region inside the wide feed
-    // PiP expand/swap: B becomes the main view; the tracker follows the main surface.
-    val previewSwapped: Boolean = false,
 )

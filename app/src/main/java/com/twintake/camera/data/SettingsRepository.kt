@@ -20,6 +20,7 @@ data class AppSettings(
     val autoShowReview: Boolean = true,
     val saveToGallery: Boolean = true,
     val stabilization: Boolean = true,
+    val ultraStabilization: Boolean = false,
     val audioMeter: Boolean = true,
     val mirrorFront: Boolean = true,
     val keepManualControls: Boolean = false,
@@ -54,6 +55,7 @@ class SettingsRepository(private val context: Context) {
         val autoReview = booleanPreferencesKey("auto_review")
         val gallery = booleanPreferencesKey("gallery")
         val stab = booleanPreferencesKey("stab")
+        val ultraStab = booleanPreferencesKey("ultra_stab")
         val meter = booleanPreferencesKey("meter")
         val mirror = booleanPreferencesKey("mirror")
         val keepManual = booleanPreferencesKey("keep_manual")
@@ -94,6 +96,7 @@ class SettingsRepository(private val context: Context) {
             p[Keys.autoReview] = next.autoShowReview
             p[Keys.gallery] = next.saveToGallery
             p[Keys.stab] = next.stabilization
+            p[Keys.ultraStab] = next.ultraStabilization
             p[Keys.meter] = next.audioMeter
             p[Keys.mirror] = next.mirrorFront
             p[Keys.keepManual] = next.keepManualControls
@@ -130,6 +133,7 @@ class SettingsRepository(private val context: Context) {
             autoShowReview = p[Keys.autoReview] ?: true,
             saveToGallery = p[Keys.gallery] ?: true,
             stabilization = p[Keys.stab] ?: true,
+            ultraStabilization = p[Keys.ultraStab] ?: false,
             audioMeter = p[Keys.meter] ?: true,
             mirrorFront = p[Keys.mirror] ?: true,
             keepManualControls = p[Keys.keepManual] ?: false,

@@ -63,9 +63,6 @@ fun BottomControls(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (!state.isRecording && state.storageLabel.isNotEmpty()) {
-            Text(text = "${state.storageLabel} left", style = HudNumberStyle, color = Muted)
-        }
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
             verticalAlignment = Alignment.CenterVertically,

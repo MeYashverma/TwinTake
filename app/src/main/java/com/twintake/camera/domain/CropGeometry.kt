@@ -1,5 +1,7 @@
 package com.twintake.camera.domain
 
+import kotlin.math.abs
+
 /**
  * Dual-format crop geometry.
  *
@@ -89,6 +91,45 @@ object CropGeometry {
         val device = quarterTurns * 90 + displayRotationDeg
         val r = if (front) sensorOrientation + device else sensorOrientation - device
         return ((r % 360) + 360) % 360
+    }
+
+    /**
+     * Center-crop [crop] so its aspect ratio AFTER the output rotation exactly matches the destination
+     * surface's aspect — "cover", never "stretch". The GL quad fills the surface, so if the sampled
+     * region's screen-space aspect differed from the surface aspect the image would squash. This
+     * shrinks the longer output axis about the crop center until the aspects match, guaranteeing 1:1
+     * pixel proportions (circles stay round, vertical lines stay vertical) for ANY surface size.
+     * When the surface already matches the crop's target aspect this is a no-op.
+     */
+    fun coverToAspect(
+        crop: Rect, sensorW: Int, sensorH: Int, rotationDeg: Int, surfaceW: Int, surfaceH: Int,
+    ): Rect {
+        if (surfaceW <= 0 || surfaceH <= 0 || sensorW <= 0 || sensorH <= 0) return crop
+        val cw = crop.width * sensorW
+        val ch = crop.height * sensorH
+        if (cw <= 0f || ch <= 0f) return crop
+        val swap = ((rotationDeg % 360) / 90) % 2 == 1   // 90 / 270 swap the output axes
+        val outW = if (swap) ch else cw
+        val outH = if (swap) cw else ch
+        val outAspect = outW / outH
+        val surfAspect = surfaceW.toFloat() / surfaceH.toFloat()
+        if (abs(outAspect - surfAspect) < 1e-3f) return crop
+        var newW = crop.width
+        var newH = crop.height
+        if (outAspect > surfAspect) {
+            // Output too wide -> shrink the output width (sensor height when swapped).
+            val f = surfAspect / outAspect
+            if (swap) newH = crop.height * f else newW = crop.width * f
+        } else {
+            // Output too tall -> shrink the output height (sensor width when swapped).
+            val f = outAspect / surfAspect
+            if (swap) newW = crop.width * f else newH = crop.height * f
+        }
+        val cx = (crop.left + crop.right) / 2f
+        val cy = (crop.top + crop.bottom) / 2f
+        val hw = newW / 2f
+        val hh = newH / 2f
+        return Rect(cx - hw, cy - hh, cx + hw, cy + hh)
     }
 
     /** Output pixel sizes for a resolution tier. */

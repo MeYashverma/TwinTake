@@ -30,7 +30,6 @@ data class CameraUiState(
     val formatNotes: List<String> = emptyList(),
     val lensMode: LensMode = LensMode.SINGLE,
     val layout: PreviewLayout = PreviewLayout.PIP,
-    val previewSwapped: Boolean = false,
     val facingFront: Boolean = false,
     val zoom: Float = 1f,
     val zoomRange: ZoomRange = ZoomRange(1f, 100f),

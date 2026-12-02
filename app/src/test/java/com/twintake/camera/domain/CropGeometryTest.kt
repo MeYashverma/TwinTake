@@ -110,4 +110,41 @@ class CropGeometryTest {
         assertEquals(1f, l.height, eps) // full sensor height stays the horizontal extent
         assertEquals(1215f / 3840f, l.width, eps)
     }
+
+    @Test
+    fun coverToAspectNoOpWhenMatching() {
+        // A 9:16 surface for the portrait crop (and 16:9 for landscape) must be left untouched.
+        val p = CropGeometry.portraitCrop(1920, 1440)
+        val r = CropGeometry.coverToAspect(p, 1920, 1440, 90, 1080, 1920)
+        assertEquals(p.width, r.width, eps)
+        assertEquals(p.height, r.height, eps)
+        val l = CropGeometry.landscapeCrop(1920, 1440)
+        val r2 = CropGeometry.coverToAspect(l, 1920, 1440, 90, 1920, 1080)
+        assertEquals(l.width, r2.width, eps)
+        assertEquals(l.height, r2.height, eps)
+    }
+
+    @Test
+    fun coverToAspectCenterCropsInsteadOfStretching() {
+        // Force a square surface: the crop must center-crop so output aspect == 1 (circles stay round).
+        val p = CropGeometry.portraitCrop(1920, 1440)
+        val r = CropGeometry.coverToAspect(p, 1920, 1440, 90, 1000, 1000)
+        val outW = r.height * 1440f   // 90 deg swaps the output axes
+        val outH = r.width * 1920f
+        assertEquals(1f, outW / outH, 1e-3f)
+        assertEquals(0.5f, (r.left + r.right) / 2f, eps)   // centered
+        assertTrue(r.width < p.width)                       // cropped, never stretched
+        assertEquals(p.height, r.height, eps)
+    }
+
+    @Test
+    fun coverToAspectPreservesCenterLandscape() {
+        val l = CropGeometry.landscapeCrop(1920, 1440)
+        val r = CropGeometry.coverToAspect(l, 1920, 1440, 90, 1000, 1000)
+        assertEquals((l.left + l.right) / 2f, (r.left + r.right) / 2f, eps)
+        assertEquals((l.top + l.bottom) / 2f, (r.top + r.bottom) / 2f, eps)
+        val outW = r.height * 1440f
+        val outH = r.width * 1920f
+        assertEquals(1f, outW / outH, 1e-3f)
+    }
 }

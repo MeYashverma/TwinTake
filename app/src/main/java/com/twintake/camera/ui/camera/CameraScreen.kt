@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,8 +38,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -60,7 +64,7 @@ import com.twintake.camera.ui.camera.components.RecordingStatus
 import com.twintake.camera.ui.camera.components.TeleprompterOverlay
 import com.twintake.camera.ui.camera.components.TeleprompterSheet
 import com.twintake.camera.ui.camera.components.TopBar
-import com.twintake.camera.ui.camera.components.ZoomControls
+import com.twintake.camera.ui.camera.components.ZoomBar
 import com.twintake.camera.ui.components.Banner
 import com.twintake.camera.ui.components.HudPill
 import com.twintake.camera.ui.theme.CameraBlack
@@ -72,13 +76,16 @@ import com.twintake.camera.ui.theme.WarnAmber
 import kotlin.math.roundToInt
 
 /**
- * ContentCam-style viewfinder. Two layouts, switchable in BOTH camera modes via the Layout Switcher
- * (right of Record):
- *  - PiP (default): a full-screen edge-to-edge main preview behind the translucent HUD bars, plus a
- *    floating, draggable mini (rounded corners, subtle border, own crosshair/grid, expand/swap icon).
- *  - Split: two centered panels — Single Lens stacks 9:16 over 16:9; Front/Back places Back | Front
- *    side by side. Panels live between the bars so they never overlap the zoom pills / Record button.
- * The GL renderer draws each output's exact crop into its surface, so every panel is WYSIWYG.
+ * ContentCam-style viewfinder with TWO layouts in BOTH camera modes, toggled by the Layout Switcher
+ * (right of Record) and by the PiP expand icon:
+ *  - PiP (default): full-screen 9:16 main + a draggable, center-cropped mini (16:9 Single / 9:16 Front).
+ *  - Split: Single stacks 9:16 over 16:9; Front/Back places Back | Front side by side.
+ *
+ * The two preview SurfaceViews are PERSISTENT (always composed) and only re-positioned/re-sized on a
+ * layout toggle — the Camera2/GL pipeline never stops and surfaces are never destroyed/recreated, so
+ * switching is instant with zero black frames. GL center-crops each feed to its surface aspect, so
+ * nothing is ever stretched. The HUD overlays on top; the center region between the bars is measured
+ * and used to place the Split panels / mini so they never overlap the zoom bar or Record button.
  */
 @Composable
 fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
@@ -86,8 +93,6 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
     val frontBack = state.lensMode == LensMode.FRONT_BACK
     val pip = state.layout == PreviewLayout.PIP
 
-    // Open the camera on resume, close on pause; also close when this screen leaves composition
-    // (navigating to Settings/Review) so the device is never held while invisible.
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -105,16 +110,15 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
     }
 
     TwinTakeTheme(forceDark = true) {
-        Box(Modifier.fillMaxSize().background(CameraBlack)) {
-            // PiP main preview: full-screen, behind the translucent HUD.
-            if (pip) {
-                val mainPortrait = if (frontBack) true else !state.previewSwapped
-                MainPreview(
-                    state = state, viewModel = viewModel,
-                    slotA = !state.previewSwapped, portrait = mainPortrait,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
+        BoxWithConstraints(Modifier.fillMaxSize().background(CameraBlack)) {
+            val density = LocalDensity.current
+            val screenW = with(density) { maxWidth.toPx() }
+            val screenH = with(density) { maxHeight.toPx() }
+            // Center region (between the bars) bounds in root px, reported by the HUD spacer below.
+            var stage by remember { mutableStateOf(Rect.Zero) }
+
+            // Persistent preview surfaces, positioned by layout. Always composed -> no black frames.
+            PreviewStage(state, viewModel, stage, screenW, screenH, frontBack, pip)
 
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 TopBar(
@@ -149,28 +153,15 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
                     state.cameraError?.let { Banner(it, color = RecordRed, onDismiss = viewModel::dismissError) }
                 }
 
-                // Center region: Split panels, or the floating PiP mini + AE/AF badge.
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                    val regionW = maxWidth
-                    val regionH = maxHeight
-                    if (state.aeAfLock) {
-                        AeAfLockBadge(Modifier.align(Alignment.TopCenter).padding(top = 8.dp))
-                    }
-                    if (pip) {
-                        val miniPortrait = if (frontBack) true else state.previewSwapped
-                        PipMini(
-                            state = state, viewModel = viewModel,
-                            slotA = state.previewSwapped, portrait = miniPortrait,
-                            regionW = regionW, regionH = regionH,
-                            modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
-                        )
-                    } else {
-                        SplitPanels(state, viewModel, frontBack, regionW, regionH, Modifier.fillMaxSize())
-                    }
+                // Transparent center spacer: measures the stage and hosts the AE/AF badge.
+                Box(
+                    Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { stage = it.boundsInRoot() },
+                ) {
+                    if (state.aeAfLock) AeAfLockBadge(Modifier.align(Alignment.TopCenter).padding(top = 8.dp))
                 }
 
                 ManualDrawer(state = state, onChange = viewModel::updateManual, onReset = viewModel::resetManual, modifier = Modifier.padding(horizontal = 12.dp))
-                ZoomControls(state = state, onZoom = viewModel::setZoomTarget, onPreset = viewModel::zoomPreset, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                ZoomBar(state = state, onZoom = viewModel::setZoomTarget, onPreset = viewModel::zoomPreset, modifier = Modifier.padding(horizontal = 16.dp))
                 BottomControls(
                     state = state,
                     onShutter = viewModel::onShutter,
@@ -197,10 +188,122 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
     }
 }
 
+/** Absolute pixel geometry of one preview surface within the root. */
+private data class Geo(val x: Float, val y: Float, val w: Float, val h: Float)
+
 /**
- * A SurfaceView bound to one preview slot (A or B). [mediaOverlay] lifts the mini above the main
- * preview surface (both stay below the Compose HUD/guides) so overlapping PiP surfaces stack right.
+ * The two persistent preview surfaces. Geometry is recomputed from the layout + measured stage, but
+ * the SurfaceView instances (A and B) are stable call sites, so toggling PiP/Split only resizes them.
  */
+@Composable
+private fun PreviewStage(
+    state: CameraUiState,
+    viewModel: CameraViewModel,
+    stage: Rect,
+    screenW: Float,
+    screenH: Float,
+    frontBack: Boolean,
+    pip: Boolean,
+) {
+    if (stage == Rect.Zero || screenW <= 0f || screenH <= 0f) return
+    val density = LocalDensity.current
+    val gap = with(density) { 10.dp.toPx() }
+    var miniDrag by remember { mutableStateOf(Offset.Zero) }
+    LaunchedEffect(pip, frontBack) { miniDrag = Offset.Zero }
+
+    val geoA: Geo
+    val geoB: Geo
+    if (pip) {
+        geoA = containGeo(screenW, screenH, 9f / 16f)                 // full-screen 9:16 main
+        geoB = miniGeo(stage, portrait = frontBack, drag = miniDrag)  // 16:9 Single / 9:16 Front mini
+    } else if (frontBack) {
+        val (a, b) = sideBySideGeo(stage, gap); geoA = a; geoB = b
+    } else {
+        val (a, b) = stackedGeo(stage, gap); geoA = a; geoB = b
+    }
+
+    // A = main / top / left (portrait crop). Always gesture-enabled.
+    PreviewSurface(
+        geo = geoA, slotA = true, viewModel = viewModel, state = state,
+        mediaOverlay = false, corner = if (pip) 0.dp else 18.dp,
+        rollDeg = state.levelRollDeg, showGrid = state.settings.overlayGrid,
+        showCrosshair = state.settings.overlayCrosshair, showLevel = state.settings.overlayLevel,
+        gestures = true,
+    )
+    // B = mini / bottom / right. Draggable + expand icon in PiP; plain panel in Split.
+    PreviewSurface(
+        geo = geoB, slotA = false, viewModel = viewModel, state = state,
+        mediaOverlay = true, corner = 16.dp,
+        rollDeg = 0f, showGrid = state.settings.overlayGrid, showCrosshair = true, showLevel = false,
+        gestures = false,
+        extraModifier = if (pip) Modifier.pointerInput(stage) {
+            detectDragGestures { change, amount ->
+                change.consume()
+                miniDrag = Offset(miniDrag.x + amount.x, miniDrag.y + amount.y)
+            }
+        } else Modifier,
+        showExpand = pip, onExpand = { viewModel.toggleLayout() },
+    )
+}
+
+/** One preview surface: SurfaceView + guides + rounded frame + optional gestures/overlay. */
+@Composable
+private fun PreviewSurface(
+    geo: Geo,
+    slotA: Boolean,
+    viewModel: CameraViewModel,
+    state: CameraUiState,
+    mediaOverlay: Boolean,
+    corner: Dp,
+    rollDeg: Float,
+    showGrid: Boolean,
+    showCrosshair: Boolean,
+    showLevel: Boolean,
+    gestures: Boolean,
+    extraModifier: Modifier = Modifier,
+    showExpand: Boolean = false,
+    onExpand: () -> Unit = {},
+) {
+    val density = LocalDensity.current
+    val wDp = with(density) { geo.w.toDp() }
+    val hDp = with(density) { geo.h.toDp() }
+    if (wDp <= 0.dp || hDp <= 0.dp) return
+    Box(
+        Modifier
+            .offset { IntOffset(geo.x.roundToInt(), geo.y.roundToInt()) }
+            .size(wDp, hDp)
+            .then(extraModifier),
+    ) {
+        PreviewSurfaceView(slotA, viewModel, Modifier.fillMaxSize(), mediaOverlay)
+        PreviewGuides(rollDeg = rollDeg, showGrid = showGrid, showCrosshair = showCrosshair, showLevel = showLevel, modifier = Modifier.fillMaxSize())
+        PreviewFrame(recording = state.isRecording, corner = corner, modifier = Modifier.fillMaxSize())
+        if (gestures) {
+            Box(
+                Modifier.fillMaxSize()
+                    .pointerInput(Unit) { detectTransformGestures { _, _, zoom, _ -> if (zoom != 1f) viewModel.pinchZoom(zoom) } }
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onTap = { o -> viewModel.tapFocusPreview(o.x / size.width, o.y / size.height, portrait = true) },
+                            onLongPress = { viewModel.toggleAeAfLock() },
+                        )
+                    },
+            )
+        }
+        if (showExpand) {
+            Box(
+                Modifier.align(Alignment.BottomEnd).padding(6.dp)
+                    .size(28.dp).clip(RoundedCornerShape(8.dp))
+                    .background(Color.Black.copy(alpha = 0.5f))
+                    .pointerInput(Unit) { detectTapGestures(onTap = { onExpand() }) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.OpenInFull, "Expand to split view", tint = Color.White, modifier = Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+/** A SurfaceView bound to one preview slot (A or B); mediaOverlay lifts the mini above the main. */
 @Composable
 private fun PreviewSurfaceView(slotA: Boolean, viewModel: CameraViewModel, modifier: Modifier = Modifier, mediaOverlay: Boolean = false) {
     AndroidView(
@@ -219,183 +322,65 @@ private fun PreviewSurfaceView(slotA: Boolean, viewModel: CameraViewModel, modif
     )
 }
 
-/** Full-screen main preview, shaped to its output aspect (contain, centered) with guides + gestures. */
-@Composable
-private fun MainPreview(
-    state: CameraUiState,
-    viewModel: CameraViewModel,
-    slotA: Boolean,
-    portrait: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    BoxWithConstraints(modifier) {
-        val aspect = if (portrait) 9f / 16f else 16f / 9f   // width / height
-        var w = maxWidth
-        var h = w / aspect
-        if (h > maxHeight) { h = maxHeight; w = h * aspect }
-        Box(Modifier.size(w, h).align(Alignment.Center)) {
-            PreviewSurfaceView(slotA, viewModel, Modifier.fillMaxSize())
-            PreviewGuides(
-                rollDeg = state.levelRollDeg,
-                showGrid = state.settings.overlayGrid,
-                showCrosshair = state.settings.overlayCrosshair,
-                showLevel = state.settings.overlayLevel,
-                modifier = Modifier.fillMaxSize(),
-            )
-            PreviewFrame(recording = state.isRecording, corner = 0.dp, modifier = Modifier.fillMaxSize())
-            Box(
-                Modifier.fillMaxSize()
-                    .pointerInput(Unit) { detectTransformGestures { _, _, zoom, _ -> if (zoom != 1f) viewModel.pinchZoom(zoom) } }
-                    .pointerInput(portrait) {
-                        detectTapGestures(
-                            onTap = { o -> viewModel.tapFocusPreview(o.x / size.width, o.y / size.height, portrait = portrait) },
-                            onLongPress = { viewModel.toggleAeAfLock() },
-                        )
-                    },
-            )
-        }
-    }
+// ---- Geometry helpers (pure, pixel space) ----
+
+/** Contain a w/h aspect within the screen, centered (full-screen main preview). */
+private fun containGeo(screenW: Float, screenH: Float, aspect: Float): Geo {
+    var w = screenW
+    var h = w / aspect
+    if (h > screenH) { h = screenH; w = h * aspect }
+    return Geo((screenW - w) / 2f, (screenH - h) / 2f, w, h)
 }
 
-/** Floating, draggable mini preview with its own guides, rounded frame, and an expand/swap icon. */
-@Composable
-private fun PipMini(
-    state: CameraUiState,
-    viewModel: CameraViewModel,
-    slotA: Boolean,
-    portrait: Boolean,
-    regionW: Dp,
-    regionH: Dp,
-    modifier: Modifier = Modifier,
-) {
+/** Floating mini, default middle-right of the stage, draggable (clamped inside the stage). */
+private fun miniGeo(stage: Rect, portrait: Boolean, drag: Offset): Geo {
     val aspect = if (portrait) 9f / 16f else 16f / 9f
-    var miniW = regionW * (if (portrait) 0.30f else 0.42f)
-    var miniH = miniW / aspect
-    val maxH = regionH * 0.5f
-    if (miniH > maxH) { miniH = maxH; miniW = miniH * aspect }
-
-    val density = LocalDensity.current
-    val maxDragX = with(density) { (regionW - miniW - 24.dp).toPx() }.coerceAtLeast(0f)
-    val maxDragY = with(density) { (regionH - miniH - 24.dp).toPx() }.coerceAtLeast(0f)
-    var drag by remember { mutableStateOf(Offset.Zero) }
-
-    Box(
-        modifier
-            .offset { IntOffset(drag.x.roundToInt(), drag.y.roundToInt()) }
-            .size(miniW, miniH)
-            .pointerInput(maxDragX, maxDragY) {
-                detectDragGestures { change, amount ->
-                    change.consume()
-                    drag = Offset(
-                        (drag.x + amount.x).coerceIn(-maxDragX, 0f),
-                        (drag.y + amount.y).coerceIn(-maxDragY, 0f),
-                    )
-                }
-            },
-    ) {
-        PreviewSurfaceView(slotA, viewModel, mediaOverlay = true, modifier = Modifier.fillMaxSize())
-        PreviewGuides(
-            rollDeg = 0f,
-            showGrid = state.settings.overlayGrid,
-            showCrosshair = true,
-            showLevel = false,
-            modifier = Modifier.fillMaxSize(),
-        )
-        PreviewFrame(recording = state.isRecording, corner = 16.dp, modifier = Modifier.fillMaxSize())
-        Box(
-            Modifier.align(Alignment.BottomEnd).padding(6.dp)
-                .size(28.dp).clip(RoundedCornerShape(8.dp))
-                .background(Color.Black.copy(alpha = 0.5f))
-                .pointerInput(Unit) { detectTapGestures(onTap = { viewModel.swapPreview() }) },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Filled.OpenInFull, "Expand / swap", tint = Color.White, modifier = Modifier.size(16.dp))
-        }
-    }
+    val stageW = stage.width
+    val stageH = stage.height
+    var w = stageW * (if (portrait) 0.30f else 0.42f)
+    var h = w / aspect
+    val maxH = stageH * 0.5f
+    if (h > maxH) { h = maxH; w = h * aspect }
+    val margin = stageW * 0.04f
+    val defX = stage.right - w - margin
+    val defY = stage.top + (stageH - h) / 2f
+    val minX = stage.left + margin
+    val maxX = (stage.right - w - margin).coerceAtLeast(minX)
+    val minY = stage.top + margin
+    val maxY = (stage.bottom - h - margin).coerceAtLeast(minY)
+    return Geo((defX + drag.x).coerceIn(minX, maxX), (defY + drag.y).coerceIn(minY, maxY), w, h)
 }
 
-/** Split layout: Single stacks 9:16 over 16:9; Front/Back places Back | Front side by side. Centered. */
-@Composable
-private fun SplitPanels(
-    state: CameraUiState,
-    viewModel: CameraViewModel,
-    frontBack: Boolean,
-    regionW: Dp,
-    regionH: Dp,
-    modifier: Modifier = Modifier,
-) {
-    val gap = 10.dp
-    if (frontBack) {
-        var w = (regionW - gap) / 2
-        var h = w * 16f / 9f
-        if (h > regionH) { h = regionH; w = h * 9f / 16f }
-        Row(
-            modifier,
-            horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SplitPanel("Back", slotA = true, portrait = true, w = w, h = h, state = state, viewModel = viewModel)
-            SplitPanel("Front", slotA = false, portrait = true, w = w, h = h, state = state, viewModel = viewModel)
-        }
-    } else {
-        val availH = regionH - gap
-        var topH = availH * 0.60f
-        var topW = topH * 9f / 16f
-        if (topW > regionW) { topW = regionW; topH = topW * 16f / 9f }
-        var botW = regionW
-        var botH = botW * 9f / 16f
-        val botMax = availH - topH
-        if (botH > botMax) { botH = botMax; botW = botH * 16f / 9f }
-        Column(
-            modifier,
-            verticalArrangement = Arrangement.spacedBy(gap, Alignment.CenterVertically),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            SplitPanel("9:16", slotA = true, portrait = true, w = topW, h = topH, state = state, viewModel = viewModel)
-            SplitPanel("16:9", slotA = false, portrait = false, w = botW, h = botH, state = state, viewModel = viewModel)
-        }
-    }
+/** Single Lens Split: 9:16 stacked over 16:9, centered in the stage. */
+private fun stackedGeo(stage: Rect, gap: Float): Pair<Geo, Geo> {
+    val stageW = stage.width
+    val stageH = stage.height
+    val availH = (stageH - gap).coerceAtLeast(0f)
+    var topH = availH * 0.60f
+    var topW = topH * 9f / 16f
+    if (topW > stageW) { topW = stageW; topH = topW * 16f / 9f }
+    var botW = stageW
+    var botH = botW * 9f / 16f
+    val botMax = (availH - topH).coerceAtLeast(0f)
+    if (botH > botMax) { botH = botMax; botW = botH * 16f / 9f }
+    val totalH = topH + gap + botH
+    val startY = stage.top + (stageH - totalH) / 2f
+    val topX = stage.left + (stageW - topW) / 2f
+    val botX = stage.left + (stageW - botW) / 2f
+    return Geo(topX, startY, topW, topH) to Geo(botX, startY + topH + gap, botW, botH)
 }
 
-@Composable
-private fun SplitPanel(
-    label: String,
-    slotA: Boolean,
-    portrait: Boolean,
-    w: Dp,
-    h: Dp,
-    state: CameraUiState,
-    viewModel: CameraViewModel,
-) {
-    Box(Modifier.size(w, h)) {
-        PreviewSurfaceView(slotA, viewModel, Modifier.fillMaxSize())
-        PreviewGuides(
-            rollDeg = state.levelRollDeg,
-            showGrid = state.settings.overlayGrid,
-            showCrosshair = state.settings.overlayCrosshair,
-            showLevel = state.settings.overlayLevel && slotA,
-            modifier = Modifier.fillMaxSize(),
-        )
-        PreviewFrame(recording = state.isRecording, corner = 18.dp, modifier = Modifier.fillMaxSize())
-        Text(
-            label, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.85f),
-            modifier = Modifier.align(Alignment.TopStart).padding(10.dp)
-                .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
-                .padding(horizontal = 6.dp, vertical = 2.dp),
-        )
-        if (slotA) {
-            Box(
-                Modifier.fillMaxSize()
-                    .pointerInput(Unit) { detectTransformGestures { _, _, zoom, _ -> if (zoom != 1f) viewModel.pinchZoom(zoom) } }
-                    .pointerInput(portrait) {
-                        detectTapGestures(
-                            onTap = { o -> viewModel.tapFocusPreview(o.x / size.width, o.y / size.height, portrait = portrait) },
-                            onLongPress = { viewModel.toggleAeAfLock() },
-                        )
-                    },
-            )
-        }
-    }
+/** Front/Back Split: Back | Front side-by-side 9:16, centered in the stage. */
+private fun sideBySideGeo(stage: Rect, gap: Float): Pair<Geo, Geo> {
+    val stageW = stage.width
+    val stageH = stage.height
+    var w = (stageW - gap) / 2f
+    var h = w * 16f / 9f
+    if (h > stageH) { h = stageH; w = h * 9f / 16f }
+    val totalW = w * 2f + gap
+    val startX = stage.left + (stageW - totalW) / 2f
+    val y = stage.top + (stageH - h) / 2f
+    return Geo(startX, y, w, h) to Geo(startX + w + gap, y, w, h)
 }
 
 /** Yellow AE/AF LOCK badge at the top of the viewfinder (tap-and-hold the preview to toggle). */
@@ -405,10 +390,7 @@ private fun AeAfLockBadge(modifier: Modifier = Modifier) {
         "AE/AF LOCK",
         style = MaterialTheme.typography.labelMedium,
         color = Color.Black,
-        modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(WarnAmber)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+        modifier = modifier.clip(RoundedCornerShape(6.dp)).background(WarnAmber).padding(horizontal = 10.dp, vertical = 4.dp),
     )
 }
 
@@ -420,10 +402,6 @@ private fun PermissionRationale(modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text("Camera & microphone access", style = MaterialTheme.typography.titleMedium, color = OnCamera)
-        Text(
-            "TwinTake needs the camera and microphone to record your takes. Grant access to start.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = Muted,
-        )
+        Text("TwinTake needs the camera and microphone to record your takes. Grant access to start.", style = MaterialTheme.typography.bodyMedium, color = Muted)
     }
 }
