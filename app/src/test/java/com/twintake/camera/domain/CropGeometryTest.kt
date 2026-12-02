@@ -201,6 +201,19 @@ class CropGeometryTest {
     }
 
     @Test
+    fun fullUprightFrameCroppedToLandscapeIsUndistorted() {
+        // Bulletproof 16:9 path (batch 8): the FULL sensor frame drawn upright (3:4) and center-cropped
+        // to 16:9 in screen space. Same rotation as the 9:16 main, so it can't squash on any HAL.
+        val full = CropGeometry.Rect(0f, 0f, 1f, 1f)
+        val input = CropGeometry.screenAspect(full, 1920, 1440, 90)   // 1440/1920 = 0.75 upright
+        assertEquals(0.75f, input, 1e-3f)
+        val (sx, sy) = CropGeometry.coverUvScale(input, 16f / 9f)
+        assertEquals(1f, sx, eps)                                     // keep full width (wide FOV)
+        assertTrue(sy < 1f)                                         // crop top/bottom only
+        assertEquals(16f / 9f, input * sx / sy, 1e-3f)              // result fills 16:9 undistorted
+    }
+
+    @Test
     fun portraitCropInLandscapeBoxIsCenterCroppedNotSquashed() {
         // The reported bug: a portrait feed mapped 1:1 into a 16:9 box. The UV scale must crop it.
         val p = CropGeometry.portraitCrop(1920, 1440)

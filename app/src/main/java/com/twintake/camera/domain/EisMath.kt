@@ -14,6 +14,15 @@ object EisMath {
     const val HORIZON_MARGIN = 0.20f
     const val MAX_HORIZON_DEG = 15f
 
+    /**
+     * Time constant for the render-side low-pass of the published warp (dx/dy/roll). The warp is the
+     * high-frequency shake correction (smooth - current); the raw `current` orientation carries sensor
+     * noise that shows up as frame-to-frame jitter. A light low-pass at the render rate removes that
+     * jitter. It does NOT add steady-state pan latency (a constant pan offset passes through unchanged),
+     * so pans stay smooth and steady instead of jittery.
+     */
+    const val OUTPUT_SMOOTH_TAU = 0.05f
+
     fun margin(horizonLock: Boolean, zoomLock: Boolean): Float = when {
         horizonLock || zoomLock -> HORIZON_MARGIN
         else -> BASE_MARGIN
@@ -40,12 +49,12 @@ object EisMath {
      */
     fun timeConstantSeconds(totalZoom: Float, zoomLock: Boolean, ultra: Boolean): Float {
         val base = when {
-            zoomLock && totalZoom >= ZoomModel.ZOOM_LOCK_THRESHOLD -> 0.60f
-            totalZoom >= 50f -> 0.55f
-            totalZoom >= 10f -> 0.45f
-            totalZoom >= ZoomModel.PIP_TRACKER_THRESHOLD -> 0.35f
-            totalZoom >= 5f -> 0.30f
-            else -> 0.26f
+            zoomLock && totalZoom >= ZoomModel.ZOOM_LOCK_THRESHOLD -> 0.72f
+            totalZoom >= 50f -> 0.66f
+            totalZoom >= 10f -> 0.54f
+            totalZoom >= ZoomModel.PIP_TRACKER_THRESHOLD -> 0.42f
+            totalZoom >= 5f -> 0.36f
+            else -> 0.32f
         }
         return if (ultra) base * 1.5f else base
     }

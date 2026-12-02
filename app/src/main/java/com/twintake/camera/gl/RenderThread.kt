@@ -183,7 +183,11 @@ class RenderThread {
                 if (frontReady) {
                     landscape?.let { drawFront(it, prog, p, pts) }
                 } else if (p.landscapeEnabled) {
-                    landscape?.let { drawBack(it, prog, p.landscapeCrop, p.rotationLandscape, p, pts, tracker = false) }
+                    // 16:9 file = the FULL upright frame (same rotation as the proven-correct 9:16 main)
+                    // center-cropped to 16:9 in screen space by drawBack's UV fit. This is bulletproof
+                    // across HALs (no sensor-space crop/rotation ambiguity) and keeps the wide landscape
+                    // FOV (full sensor height horizontally) with identical proportions to the portrait.
+                    landscape?.let { drawBack(it, prog, TexTransform.FULL, p.rotationPortrait, p, pts, tracker = false) }
                 }
             }
             // Live previews (always, independent of recording AND of whether the landscape FILE is
@@ -194,7 +198,9 @@ class RenderThread {
             if (frontReady) {
                 previewB?.let { drawFront(it, prog, p, ts) }
             } else {
-                previewB?.let { drawBack(it, prog, p.landscapeCrop, p.rotationLandscape, p, ts, tracker = false) }
+                // Same bulletproof 16:9 path as the encoder: full upright frame -> screen-space center
+                // crop to the viewport aspect. Never squashed, identical proportions to the 9:16 main.
+                previewB?.let { drawBack(it, prog, TexTransform.FULL, p.rotationPortrait, p, ts, tracker = false) }
             }
         } catch (e: Exception) {
             onError?.invoke("Render error: ${e.message}")

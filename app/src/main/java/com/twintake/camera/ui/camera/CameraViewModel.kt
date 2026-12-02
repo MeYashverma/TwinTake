@@ -66,6 +66,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     private var targetZoom = 1f
     private var displayZoom = 1f
     private var lastHardwareZoom = -1f
+    // Render-side low-pass of the gyro warp to remove frame-to-frame jitter (smooth, steady pans).
+    private var smoothWarpDx = 0f
+    private var smoothWarpDy = 0f
+    private var smoothWarpRoll = 0f
     private var streamW = 1920
     private var streamH = 1440
     private var started = false
@@ -528,6 +532,13 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     lastHardwareZoom = split.hardware
                 }
                 val warp = if (::gyro.isInitialized) gyro.warp else com.twintake.camera.camera.EisWarp()
+                // Light render-side low-pass of the warp removes sensor-noise jitter frame-to-frame while
+                // leaving steady pans untouched (a constant offset passes through), so the live preview
+                // feels smooth and steady rather than jittery.
+                val wA = EisMath.alphaForDt(0.016f, EisMath.OUTPUT_SMOOTH_TAU)
+                smoothWarpDx += (warp.dx - smoothWarpDx) * wA
+                smoothWarpDy += (warp.dy - smoothWarpDy) * wA
+                smoothWarpRoll += (warp.rollDeg - smoothWarpRoll) * wA
                 gyro.totalZoom = displayZoom
                 gyro.ultra = s.settings.ultraStabilization
                 gyro.horizonLock = s.settings.horizonLock
@@ -546,7 +557,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     landscapeCrop = CropGeometry.landscapeCrop(streamW, streamH, turns),
                     rotationPortrait = rot, rotationLandscape = rot,
                     glScale = split.glCropScale,
-                    eisDx = warp.dx, eisDy = warp.dy, eisInset = eisInset, rollDeg = warp.rollDeg,
+                    eisDx = smoothWarpDx, eisDy = smoothWarpDy, eisInset = eisInset, rollDeg = smoothWarpRoll,
                     mirror = primaryFront && s.settings.mirrorFront,
                     blur = s.manual.blur,
                     sharpen = ZoomModel.sharpenStrength(displayZoom),
