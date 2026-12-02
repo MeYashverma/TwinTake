@@ -185,8 +185,12 @@ encoder geometry/bitrates, and the one-frame-two-aspects photo pipeline are unch
 | Domain unit tests (local) | **260 / 0** (32 classes) |
 | UI-state unit tests (CI) | 7 (total **267**) |
 | Framework compile (local, android-35) | **0 errors / 127 classes** |
-| CI build + `testDebugUnitTest` | pending push |
+| CI build + `testDebugUnitTest` (run 46955094111) | **SUCCESS — 267 passed / 0 failed**, APK 14,729,620 B |
 | On-device (OPPO CPH2731) | **[needs device]** |
+
+CI caught two real issues the local stub jar masked, both fixed: the `@hide`
+`REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES_MAP` key (now resolved by name via reflection) and a test
+class-name typo (`PhotoUi` → `PhotoUiState`). PR **#3** remains **OPEN / MERGEABLE**.
 
 ## Remaining limitations
 - Native HEIC / RAW / JPEG_R availability is HAL-dependent; the diagnostic reports exactly what the
