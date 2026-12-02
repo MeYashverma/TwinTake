@@ -26,6 +26,7 @@ class PhotoSettingsRepository(private val context: Context) {
 
     private object Keys {
         val lastMode = stringPreferencesKey("last_mode")
+        val photoFacingFront = booleanPreferencesKey("photo_facing_front")
         val aspects = stringPreferencesKey("aspects")
         val resolution = stringPreferencesKey("resolution")
         val format = stringPreferencesKey("format")
@@ -55,6 +56,7 @@ class PhotoSettingsRepository(private val context: Context) {
         context.photoStore.edit { p ->
             val next = transform(decode(p))
             p[Keys.lastMode] = next.lastMode.name
+            p[Keys.photoFacingFront] = next.photoFacingFront
             p[Keys.aspects] = next.aspects.name
             p[Keys.resolution] = next.resolution.name
             p[Keys.format] = next.format.name
@@ -81,6 +83,7 @@ class PhotoSettingsRepository(private val context: Context) {
 
     private fun decode(p: androidx.datastore.preferences.core.Preferences): PhotoSettings = PhotoSettings(
         lastMode = enumOr(p[Keys.lastMode], CaptureMode.VIDEO),
+        photoFacingFront = p[Keys.photoFacingFront] ?: false,
         aspects = enumOr(p[Keys.aspects], PhotoAspects.BOTH),
         resolution = enumOr(p[Keys.resolution], PhotoResolution.MAX),
         format = enumOr(p[Keys.format], PhotoFormat.JPEG),

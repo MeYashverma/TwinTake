@@ -46,6 +46,8 @@ enum class PhotoResolution(val label: String) {
  */
 data class PhotoSettings(
     val lastMode: CaptureMode = CaptureMode.VIDEO,
+    /** Photo's OWN camera facing, independent of video facing/lens mode (P2). Defaults to rear. */
+    val photoFacingFront: Boolean = false,
     val aspects: PhotoAspects = PhotoAspects.BOTH,
     val resolution: PhotoResolution = PhotoResolution.MAX,
     val format: PhotoFormat = PhotoFormat.JPEG,

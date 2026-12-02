@@ -72,6 +72,7 @@ class CameraEngine(
     private val lock = Any()
     @Volatile private var isClosing = false
     @Volatile private var manualPending = false
+    @Volatile private var zoomPending = false
     // Set when the device drops (disconnect/error) so the ViewModel re-opens on next resume.
     @Volatile var needsReopen = false
         private set
@@ -356,9 +357,39 @@ class CameraEngine(
 
     // ---- Public controls (called from the ViewModel; hop to the camera thread) ----
 
+    /**
+     * Coalesce rapid zoom updates (P3): while one apply is queued, later calls just refresh
+     * [hardwareZoom] and the queued apply picks up the latest value. This stops a fast drag/pinch from
+     * flooding setRepeatingRequest at 60 Hz (the primary zoom-jitter source). The ViewModel additionally
+     * rate-limits how often it calls this. The last valid crop region is preserved between applies.
+     */
     fun setHardwareZoom(ratio: Float) {
         hardwareZoom = ratio
-        handler.post { lens?.let { l -> backBuilder?.let { applyZoom(it, l); repeat(false) } } }
+        if (zoomPending) return
+        zoomPending = true
+        handler.post {
+            zoomPending = false
+            lens?.let { l -> backBuilder?.let { applyZoom(it, l); repeat(false) } }
+            // P3 measurement: count coalesced hardware-crop requests and log the rate once per second so
+            // on-device verification can confirm updates are ~30/s (not one per pointer event).
+            zoomApplyCount++
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - zoomRateWindowStart >= 1000L) {
+                android.util.Log.i("TwinTakeZoom", "hardware zoom applies/s=$zoomApplyCount (coalesced)")
+                zoomApplyCount = 0
+                zoomRateWindowStart = now
+            }
+        }
+    }
+
+    /** Coalesced hardware-crop applies in the current 1s window (P3 request-rate measurement). */
+    @Volatile private var zoomApplyCount = 0
+    @Volatile private var zoomRateWindowStart = 0L
+
+    /** The active lens's Camera2 characteristics (for DngCreator / diagnostics); null if not open. */
+    fun currentCharacteristics(): CameraCharacteristics? {
+        val l = lens ?: return null
+        return runCatching { manager.getCameraCharacteristics(l.id) }.getOrNull()
     }
 
     fun setManual(state: ManualState) {
