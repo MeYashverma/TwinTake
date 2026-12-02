@@ -60,4 +60,20 @@ class OrientationTest {
         assertEquals(0, CropGeometry.outputRotation(90, front = false, quarterTurns = 0, displayRotationDeg = 90))
         assertEquals(0, CropGeometry.outputRotation(270, front = true, quarterTurns = 0, displayRotationDeg = 90))
     }
+
+    @Test
+    fun aspectRotationMatchesOnScreenOrientation() {
+        // Standard device: shader applies the full rotation, ST adds nothing.
+        assertEquals(90, Orientation.aspectRotation(90, stHasBaked = false, calibration = 0))
+        // Pre-rotating HAL: shader adds 0 but the ST bakes a quarter-turn -> total 90 (odd -> swap).
+        assertEquals(90, Orientation.aspectRotation(90, stHasBaked = true, calibration = 0))
+        assertEquals(90, Orientation.aspectRotation(270, stHasBaked = true, calibration = 0))
+        // The aspect swap parity must agree whether or not the HAL bakes the rotation.
+        val standard = Orientation.aspectRotation(90, stHasBaked = false, calibration = 0)
+        val baked = Orientation.aspectRotation(90, stHasBaked = true, calibration = 0)
+        assertEquals((standard / 90) % 2, (baked / 90) % 2)
+        // Calibration shifts the total rotation.
+        assertEquals(180, Orientation.aspectRotation(90, stHasBaked = false, calibration = 90))
+        assertEquals(180, Orientation.aspectRotation(90, stHasBaked = true, calibration = 90))
+    }
 }

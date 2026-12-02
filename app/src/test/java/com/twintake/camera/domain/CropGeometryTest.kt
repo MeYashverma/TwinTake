@@ -147,4 +147,67 @@ class CropGeometryTest {
         val outH = r.width * 1920f
         assertEquals(1f, outW / outH, 1e-3f)
     }
+
+    // ---- Exact center-crop UV scaling (batch 7) ----
+
+    @Test
+    fun coverUvScaleTallFrameIntoWideBoxCropsTopBottom() {
+        // 9:16 sensor frame into a 16:9 viewport: keep full width, crop top/bottom.
+        val (sx, sy) = CropGeometry.coverUvScale(9f / 16f, 16f / 9f)
+        assertEquals(1f, sx, eps)
+        assertEquals((9f / 16f) / (16f / 9f), sy, eps)   // inputAspect / outputAspect
+        assertTrue(sy < 1f)
+    }
+
+    @Test
+    fun coverUvScaleWideFrameIntoTallBoxCropsLeftRight() {
+        // 16:9 frame into a 9:16 viewport: keep full height, crop left/right.
+        val (sx, sy) = CropGeometry.coverUvScale(16f / 9f, 9f / 16f)
+        assertEquals(1f, sy, eps)
+        assertEquals((9f / 16f) / (16f / 9f), sx, eps)   // outputAspect / inputAspect
+        assertTrue(sx < 1f)
+    }
+
+    @Test
+    fun coverUvScaleMatchingAspectIsNoOp() {
+        val (sx, sy) = CropGeometry.coverUvScale(16f / 9f, 16f / 9f)
+        assertEquals(1f, sx, eps)
+        assertEquals(1f, sy, eps)
+    }
+
+    @Test
+    fun coverUvScaleUndistortionInvariant() {
+        // After scaling, the sampled region's aspect must equal the viewport aspect (1:1 proportions).
+        val cases = listOf(
+            (9f / 16f) to (16f / 9f), (16f / 9f) to (9f / 16f),
+            1f to (16f / 9f), (4f / 3f) to (9f / 16f), (16f / 9f) to 1f,
+        )
+        for ((input, output) in cases) {
+            val (sx, sy) = CropGeometry.coverUvScale(input, output)
+            assertEquals(output, input * sx / sy, 1e-3f)
+        }
+    }
+
+    @Test
+    fun screenAspectSwapsAxesOnQuarterTurn() {
+        val p = CropGeometry.portraitCrop(1920, 1440)   // full width, height = width*9/16
+        // Upright (90 deg): the portrait file is 9:16 on screen.
+        assertEquals(9f / 16f, CropGeometry.screenAspect(p, 1920, 1440, 90), 1e-3f)
+        // No rotation: sensor-space aspect (wide).
+        assertEquals(16f / 9f, CropGeometry.screenAspect(p, 1920, 1440, 0), 1e-3f)
+        val l = CropGeometry.landscapeCrop(1920, 1440)
+        assertEquals(16f / 9f, CropGeometry.screenAspect(l, 1920, 1440, 90), 1e-3f)
+        assertEquals(16f / 9f, CropGeometry.screenAspect(l, 1920, 1440, 270), 1e-3f)
+    }
+
+    @Test
+    fun portraitCropInLandscapeBoxIsCenterCroppedNotSquashed() {
+        // The reported bug: a portrait feed mapped 1:1 into a 16:9 box. The UV scale must crop it.
+        val p = CropGeometry.portraitCrop(1920, 1440)
+        val input = CropGeometry.screenAspect(p, 1920, 1440, 90)   // 9:16
+        val (sx, sy) = CropGeometry.coverUvScale(input, 16f / 9f)
+        assertEquals(1f, sx, eps)
+        assertTrue(sy < 1f)                                       // top/bottom cropped
+        assertEquals(16f / 9f, input * sx / sy, 1e-3f)            // result fills 16:9 undistorted
+    }
 }

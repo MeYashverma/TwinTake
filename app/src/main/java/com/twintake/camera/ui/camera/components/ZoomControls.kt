@@ -61,7 +61,16 @@ fun ZoomBar(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (!state.isRecording && state.storageLabel.isNotEmpty()) {
-            Text(text = "${state.storageLabel} left", style = HudNumberStyle, color = Muted)
+            // Sits cleanly ABOVE the pill row with 8dp vertical padding; single line so it can never
+            // wrap down into the zoom buttons or the ruler.
+            Text(
+                text = "${state.storageLabel} left",
+                style = HudNumberStyle,
+                color = Muted,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(vertical = 8.dp),
+            )
         }
         Row(
             modifier = Modifier.fillMaxWidth(),

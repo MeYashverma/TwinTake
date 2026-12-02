@@ -28,6 +28,8 @@ object TexTransform {
         mirror: Boolean,
         eisInset: Float = 0f,
         calibration: Int = 0,
+        uvScaleX: Float = 1f,
+        uvScaleY: Float = 1f,
     ): FloatArray {
         // Use the ST transform as-is when it already carries the sensor orientation; otherwise apply
         // the desired upright rotation. The user calibration offset is always added. Horizon roll on top.
@@ -55,8 +57,21 @@ object TexTransform {
         a[13] = cy - 0.5f * hc * s - 0.5f * hc * c + eisDy
         a[15] = 1f
 
+        // Exact center-crop UV scaling (CropGeometry.coverUvScale): scale the output quad about 0.5 in
+        // SCREEN space so the displayed image fills the viewport with 1:1 proportions (cover, never
+        // stretch). Applied first (to the quad), before rotation/zoom/EIS and the ST buffer transform.
+        val mapped = if (uvScaleX != 1f || uvScaleY != 1f) {
+            val sMat = FloatArray(16)
+            sMat[0] = uvScaleX; sMat[5] = uvScaleY; sMat[10] = 1f; sMat[15] = 1f
+            sMat[12] = 0.5f * (1f - uvScaleX)
+            sMat[13] = 0.5f * (1f - uvScaleY)
+            val a2 = FloatArray(16)
+            Matrix.multiplyMM(a2, 0, a, 0, sMat, 0)
+            a2
+        } else a
+
         val out = FloatArray(16)
-        Matrix.multiplyMM(out, 0, st, 0, a, 0)
+        Matrix.multiplyMM(out, 0, st, 0, mapped, 0)
         return out
     }
 

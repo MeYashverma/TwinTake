@@ -46,5 +46,14 @@ object Orientation {
         return norm(base + calibration)
     }
 
+    /**
+     * The TOTAL on-screen rotation used for aspect/crop math: the shader rotation plus the quarter-turn
+     * the SurfaceTexture transform bakes in when [stHasBaked]. A baked rotation is 90/270 (odd), so +90
+     * gives the correct axis-swap parity. This guarantees the center-crop uses the same orientation the
+     * image is actually displayed in — fixing squash when a HAL pre-rotates the buffer.
+     */
+    fun aspectRotation(desired: Int, stHasBaked: Boolean, calibration: Int): Int =
+        norm(appliedRotation(desired, stHasBaked, calibration) + if (stHasBaked) 90 else 0)
+
     private fun norm(deg: Int): Int = ((deg % 360) + 360) % 360
 }

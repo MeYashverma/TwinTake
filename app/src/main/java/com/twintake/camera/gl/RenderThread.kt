@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.view.Surface
 import com.twintake.camera.domain.CropGeometry
+import com.twintake.camera.domain.Orientation
 import java.util.concurrent.CountDownLatch
 
 /** Maps a camera frame timestamp to an encoder PTS; null drops the frame (timelapse). */
@@ -211,10 +212,14 @@ class RenderThread {
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-        // Center-crop to the surface's exact aspect so the image is never stretched/squashed,
-        // regardless of how the surface is sized (circles stay round in both 9:16 and 16:9).
-        val aspectCrop = CropGeometry.coverToAspect(crop, p.sensorW, p.sensorH, rotation + p.rotationOffset, win.width, win.height)
-        val tex = TexTransform.build(backMat, aspectCrop, rotation, p.glScale, p.eisDx, p.eisDy, p.rollDeg, p.mirror, p.eisInset, p.rotationOffset)
+        // Exact center-crop UV scaling: compute the crop's SCREEN-space aspect using the effective
+        // on-screen rotation (shader + any ST-baked quarter-turn), then cover-fit it to the viewport so
+        // the image is never stretched/squashed — circles stay round in both 9:16 and 16:9.
+        val baked = Orientation.stHasBakedRotation(backMat)
+        val aspectRot = Orientation.aspectRotation(rotation, baked, p.rotationOffset)
+        val inputAspect = CropGeometry.screenAspect(crop, p.sensorW, p.sensorH, aspectRot)
+        val (uvX, uvY) = CropGeometry.coverUvScale(inputAspect, win.width.toFloat() / win.height.toFloat())
+        val tex = TexTransform.build(backMat, crop, rotation, p.glScale, p.eisDx, p.eisDy, p.rollDeg, p.mirror, p.eisInset, p.rotationOffset, uvX, uvY)
         prog.draw(backTex, tex, 1f / p.sensorW, 1f / p.sensorH, p.sharpen, p.blur, false, 0f)
         if (tracker) drawTracker(prog, win, p)
         win.swap(pts)
@@ -227,8 +232,11 @@ class RenderThread {
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-        val aspectCrop = CropGeometry.coverToAspect(TexTransform.FULL, 1280, 720, p.frontRotation + p.rotationOffset, win.width, win.height)
-        val tex = TexTransform.build(frontMat, aspectCrop, p.frontRotation, 1f, 0f, 0f, 0f, p.frontMirror, 0f, p.rotationOffset)
+        val baked = Orientation.stHasBakedRotation(frontMat)
+        val aspectRot = Orientation.aspectRotation(p.frontRotation, baked, p.rotationOffset)
+        val inputAspect = CropGeometry.screenAspect(TexTransform.FULL, 1280, 720, aspectRot)
+        val (uvX, uvY) = CropGeometry.coverUvScale(inputAspect, win.width.toFloat() / win.height.toFloat())
+        val tex = TexTransform.build(frontMat, TexTransform.FULL, p.frontRotation, 1f, 0f, 0f, 0f, p.frontMirror, 0f, p.rotationOffset, uvX, uvY)
         prog.draw(frontTex, tex, 1f / 1280f, 1f / 720f, 0f, 0f, false, 0f)
         win.swap(pts)
     }
@@ -250,27 +258,38 @@ class RenderThread {
         GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
         GLES20.glScissor(x, y, bw, bh)
         GLES20.glViewport(x, y, bw, bh)
-        val tex = TexTransform.build(backMat, TexTransform.FULL, p.rotationPortrait, 1f, 0f, 0f, 0f, p.mirror, 0f, p.rotationOffset)
+        // Wide (1x) feed, cover-fit to the inset so it is never distorted.
+        val baked = Orientation.stHasBakedRotation(backMat)
+        val aspectRot = Orientation.aspectRotation(p.rotationPortrait, baked, p.rotationOffset)
+        val inAspect = CropGeometry.screenAspect(TexTransform.FULL, p.sensorW, p.sensorH, aspectRot)
+        val (uvX, uvY) = CropGeometry.coverUvScale(inAspect, bw.toFloat() / bh.toFloat())
+        val tex = TexTransform.build(backMat, TexTransform.FULL, p.rotationPortrait, 1f, 0f, 0f, 0f, p.mirror, 0f, p.rotationOffset, uvX, uvY)
         prog.draw(backTex, tex, 1f / p.sensorW, 1f / p.sensorH, 0f, 0f, false, 0f)
-        val frac = p.trackerZoomFraction.coerceIn(0.02f, 1f)
-        val boxW = (bw * frac).toInt().coerceAtLeast(4)
-        val boxH = (bh * frac).toInt().coerceAtLeast(4)
+        // Crisp yellow target rectangle marking the zoomed region. Its size scales INVERSELY with zoom
+        // (frac = 1/zoom): a clearly smaller box at 100x than at 15x, so the user sees what they aim at.
+        val frac = p.trackerZoomFraction.coerceIn(0.01f, 1f)
+        val boxW = (bw * frac).toInt().coerceAtLeast(6)
+        val boxH = (bh * frac).toInt().coerceAtLeast(6)
         val bx = x + (bw - boxW) / 2
         val by = y + (bh - boxH) / 2
-        val t = (bw * 0.015f).toInt().coerceAtLeast(2)
+        val t = (bw * 0.012f).toInt().coerceIn(2, 4)
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
-        solidRect(prog, bx, by + boxH - t, boxW, t)
-        solidRect(prog, bx, by, boxW, t)
-        solidRect(prog, bx, by, t, boxH)
-        solidRect(prog, bx + boxW - t, by, t, boxH)
+        // Yellow frame (full alpha for a crisp edge).
+        solidRect(prog, bx, by + boxH - t, boxW, t, 1f, 0.92f, 0.20f, 1f)   // top
+        solidRect(prog, bx, by, boxW, t, 1f, 0.92f, 0.20f, 1f)               // bottom
+        solidRect(prog, bx, by, t, boxH, 1f, 0.92f, 0.20f, 1f)               // left
+        solidRect(prog, bx + boxW - t, by, t, boxH, 1f, 0.92f, 0.20f, 1f)    // right
+        // Small center target dot.
+        val dot = t.coerceAtLeast(2)
+        solidRect(prog, x + (bw - dot) / 2, y + (bh - dot) / 2, dot, dot, 1f, 0.92f, 0.20f, 1f)
         GLES20.glDisable(GLES20.GL_BLEND)
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
     }
 
-    private fun solidRect(prog: FrameProgram, x: Int, y: Int, w: Int, h: Int) {
+    private fun solidRect(prog: FrameProgram, x: Int, y: Int, w: Int, h: Int, r: Float, g: Float, b: Float, a: Float) {
         GLES20.glViewport(x, y, w, h)
-        prog.drawSolid(0.96f, 0.72f, 0.30f, 0.95f)
+        prog.drawSolid(r, g, b, a)
     }
 
     fun release() {

@@ -343,7 +343,9 @@ private fun miniGeo(stage: Rect, portrait: Boolean, drag: Offset): Geo {
     if (h > maxH) { h = maxH; w = h * aspect }
     val margin = stageW * 0.04f
     val defX = stage.right - w - margin
-    val defY = stage.top + (stageH - h) / 2f
+    // Default slightly ABOVE the vertical center (middle-right of the viewfinder) so the mini never
+    // touches the 30x/100x zoom pills below it. Still draggable anywhere inside the stage.
+    val defY = stage.top + (stageH - h) * 0.40f
     val minX = stage.left + margin
     val maxX = (stage.right - w - margin).coerceAtLeast(minX)
     val minY = stage.top + margin

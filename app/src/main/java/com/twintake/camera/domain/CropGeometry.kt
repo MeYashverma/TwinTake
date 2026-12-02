@@ -132,6 +132,37 @@ object CropGeometry {
         return Rect(cx - hw, cy - hh, cx + hw, cy + hh)
     }
 
+    /**
+     * Screen-space aspect (width/height) of [crop] AFTER the output rotation. A 90/270 rotation swaps
+     * the axes, so a tall sensor region becomes a wide on-screen image and vice versa. [rotationDeg]
+     * must be the EFFECTIVE on-screen rotation (shader rotation + any rotation baked into the
+     * SurfaceTexture transform) — see [Orientation.aspectRotation].
+     */
+    fun screenAspect(crop: Rect, sensorW: Int, sensorH: Int, rotationDeg: Int): Float {
+        val cw = crop.width * sensorW
+        val ch = crop.height * sensorH
+        if (cw <= 0f || ch <= 0f) return 1f
+        val swap = ((rotationDeg % 360) / 90) % 2 == 1
+        return if (swap) ch / cw else cw / ch
+    }
+
+    /**
+     * Exact center-crop UV scaling ("cover", never stretch) so a frame of [inputAspect] fills a
+     * viewport of [outputAspect] with 1:1 pixel proportions. The scale is applied about UV 0.5:
+     *  - inputAspect < outputAspect (tall frame into a wide box): keep full width, crop top/bottom ->
+     *    uvScaleX = 1, uvScaleY = inputAspect / outputAspect.
+     *  - inputAspect > outputAspect (wide frame into a tall box): keep full height, crop left/right ->
+     *    uvScaleY = 1, uvScaleX = outputAspect / inputAspect.
+     *  - equal aspects: (1, 1) — a no-op, framing preserved.
+     * Returns (uvScaleX, uvScaleY). A person/doorway keeps identical natural proportions in 9:16 and 16:9.
+     */
+    fun coverUvScale(inputAspect: Float, outputAspect: Float): Pair<Float, Float> {
+        if (inputAspect <= 0f || outputAspect <= 0f) return 1f to 1f
+        if (abs(inputAspect - outputAspect) < 1e-4f) return 1f to 1f
+        return if (inputAspect < outputAspect) 1f to (inputAspect / outputAspect)
+        else (outputAspect / inputAspect) to 1f
+    }
+
     /** Output pixel sizes for a resolution tier. */
     fun portraitSize(uhd: Boolean): Pair<Int, Int> = if (uhd) 2160 to 3840 else 1080 to 1920
     fun landscapeSize(uhd: Boolean): Pair<Int, Int> = if (uhd) 3840 to 2160 else 1920 to 1080
