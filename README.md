@@ -1,45 +1,123 @@
+<div align="center">
+
+<img src="website/assets/logo.svg" width="84" alt="TwinTake logo">
+
 # TwinTake
 
-**One take, two files.** A professional Android camera that records **Portrait (9:16)** and
-**Landscape (16:9)** video *simultaneously* from a single take — plus pro-grade stabilization,
-0.5x–100x zoom, and full manual controls. Inspired by ContentCam; built open and complete.
+**One take. Two files.** A professional, open-source Android camera that records
+**Portrait (9:16)** and **Landscape (16:9)** video *simultaneously* — each from the whole sensor,
+not a crop of the other. Pro stabilization, 0.5–100× zoom, and real manual controls.
 
-Kotlin · Jetpack Compose (Material 3, dark-first) · Camera2 · OpenGL ES · MediaCodec/MediaMuxer.
+[![Build & Test](https://github.com/MeYashverma/TwinTake/actions/workflows/build.yml/badge.svg)](https://github.com/MeYashverma/TwinTake/actions/workflows/build.yml)
+[![Release](https://img.shields.io/github/v/release/MeYashverma/TwinTake?color=E5484D&label=release)](https://github.com/MeYashverma/TwinTake/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-F5B84C.svg)](LICENSE)
+![Android](https://img.shields.io/badge/Android-10%2B-7BD88F.svg)
+![Tests](https://img.shields.io/badge/tests-169%20passing-7BD88F.svg)
+
+**[Website](https://meyashverma.github.io/TwinTake/)** · **[Download APK](https://github.com/MeYashverma/TwinTake/releases/latest)** · **[Architecture](docs/ARCHITECTURE.md)** · **[Testing](docs/TESTING.md)**
+
+Kotlin · Jetpack Compose (Material 3, dark-first) · Camera2 · OpenGL ES · MediaCodec / MediaMuxer
+
+</div>
+
+---
+
+## Screens
+
+<p align="center">
+  <img src="website/assets/screens/main.jpg" width="23%" alt="Dual-framing camera screen">
+  <img src="website/assets/screens/zoom.jpg" width="23%" alt="100x zoom with guide map">
+  <img src="website/assets/screens/styles.jpg" width="23%" alt="Photographic Styles tuner">
+  <img src="website/assets/screens/review.jpg" width="23%" alt="Review and trim">
+</p>
+
+<sub>Screens are faithful renderings of the app's Compose layout with a sample scene. Camera/GL behavior is device-dependent — see the [on-device checklist](docs/TESTING.md).</sub>
+
+## Why it's different
+
+Most "dual" modes record one video and crop a second from it, throwing away resolution. TwinTake keeps
+the **full 4:3 sensor frame** and derives each output independently:
+
+- **9:16** keeps the full sensor **height** and trims the sides — true vertical framing.
+- **16:9** keeps the full sensor **width** and trims top/bottom — true wide framing.
+- Each is encoded to its **own file** at HD or 4K, 24/30/60 fps, H.264 or H.265. Neither is a crop of the other.
 
 ## Highlights
-- **Dual-format engine** — full 4:3 sensor → independent 9:16 (full height) and 16:9 (full width)
-  crops, each encoded to its own H.265/H.264 file. Neither is a crop of the other.
+
+- **Dual-format engine** — independent 9:16 + 16:9 crops from the full sensor, each its own H.265/H.264 file.
 - **Independent settings** — Portrait HD/4K, Landscape HD/4K/Off, 24/30/60 fps.
-- **100x zoom** — rotary dial + pinch + presets, hardware lens switching + digital crop, PiP
-  wide-angle tracker past 15x, zoom-lock stabilization at 50x+.
-- **Stabilization** — hardware OIS/video-EIS + gyro-assisted software EIS + horizon lock.
-- **Pro manual controls** — EV, Temp, Tint, ISO, Shutter, cinematic Blur; responsive pro dials.
-- **First-class focus** — continuous AF + tap-to-focus with a focus ring + long-press AE/AF lock, and
-  manual focus (near→∞) via `LENS_FOCUS_DISTANCE` on lenses that support it. AF↔MF never restarts preview.
-- **Pro HUD** — live RES/FPS pill, project folders, storage-time estimate, audio clip meter,
-  thermal banner with automatic quality fallback, grid/crosshair/level overlays (never recorded).
-- **Front/Back** — concurrent dual-camera capture (where the phone supports it) composited as PiP.
+- **0.5–100× zoom** — curved haptic dial + pinch + presets, hardware lens switching + digital crop,
+  wide-angle guide map past 15×, zoom-lock stabilization at 50×+.
+- **Stabilization** — hardware OIS / video-EIS first, then opt-in gyro-assisted software EIS + horizon lock.
+  True 1:1 proportions hold under warp — no black corners.
+- **Pro manual controls** — EV, white-balance Temp & Tint, ISO, Shutter, cinematic Blur on responsive dials.
+- **First-class focus** — continuous AF + tap-to-focus with a focus ring, long-press AE/AF lock, and manual
+  focus (`LENS_FOCUS_DISTANCE`) where supported. AF↔MF never restarts the preview.
+- **Photographic Styles** — a compact iOS-style tuner (warmth/tone pad + undertone + 8 presets), graded live
+  in GL on the preview *and* the recording.
+- **Front/Back** — concurrent dual-camera capture (where the phone supports it), composited as PiP.
 - **Review** — side-by-side playback, synced scrubber, lossless trim, one-tap export.
-- **Pause/resume** — the top ContentCam user request, implemented.
+- **Pause/resume** — the most-requested pro feature, implemented.
+- **Pro HUD** — compact RES/FPS badges, project folders, storage-time estimate, audio meter, thermal banner
+  with automatic quality fallback, grid/crosshair/level overlays (never recorded).
 - **Graceful fallbacks** — every unsupported combo is disabled with a plain-language reason.
 
+## Download
+
+Grab the signed stable APK from the **[latest release](https://github.com/MeYashverma/TwinTake/releases/latest)**
+and sideload it (allow "install unknown apps" for your browser). It's signed with the project's reproducible
+release key, so you can upgrade in place. Requires **Android 10+ (API 29)**.
+
 ## Build
+
 Requires Android SDK 35 + JDK 17 (standard Android toolchain):
+
 ```bash
 ./gradlew :app:assembleDebug        # APK at app/build/outputs/apk/debug/
+./gradlew :app:assembleRelease      # signed, non-debuggable release APK
 ./gradlew :app:testDebugUnitTest    # 169 domain unit tests
 ```
-CI (`.github/workflows/build.yml`) builds the APK and runs tests on every push, uploading both as
-artifacts. minSdk 29 (Android 10), targetSdk 35.
+
+CI ([`.github/workflows/build.yml`](.github/workflows/build.yml)) builds the APK and runs tests on every push.
+Pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml) to publish a signed release APK.
+minSdk 29 (Android 10), targetSdk 35.
+
+## Website
+
+The marketing site lives in [`website/`](website/) — a dependency-free static page (HTML/CSS/JS) that mirrors
+the app's design tokens. It deploys to **GitHub Pages** via [`.github/workflows/pages.yml`](.github/workflows/pages.yml)
+on pushes to `main`. Preview locally:
+
+```bash
+cd website && python3 -m http.server 8080   # then open http://localhost:8080
+```
+
+## Project layout
+
+| Path | What |
+|------|------|
+| `app/src/main/java/com/twintake/camera/domain` | Pure, unit-tested logic (crop geometry, zoom, formats, styles, EIS math) |
+| `.../camera` | Camera2 controller + capability probing |
+| `.../gl` | OpenGL ES renderer (EGL, shaders, warp, cover-clip) |
+| `.../record` | MediaCodec encoders + MediaMuxer + audio capture |
+| `.../ui` | Jetpack Compose screens & components |
+| `website/` | GitHub Pages marketing site |
+| `docs/` | Research, architecture, testing, per-iteration audits |
 
 ## Docs
-- [`docs/RESEARCH.md`](docs/RESEARCH.md) — competitor + API research, skills inspected, decisions.
+
+- [`docs/RESEARCH.md`](docs/RESEARCH.md) — competitor + API research and decisions.
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — pipeline, module map, fallbacks, limitations.
 - [`docs/TESTING.md`](docs/TESTING.md) — automated + on-device verification checklist.
-- [`.claude/napkin.md`](.claude/napkin.md) — curated project runbook (persistent memory).
+- [`docs/AUDIT-20.md`](docs/AUDIT-20.md) — latest iteration audit.
 
-## Status
-Complete implementation; domain logic unit-tested and framework code compile-verified. Camera/GL
-behavior requires on-device confirmation (see the smoke checklist) — CI cannot exercise a real
-camera. Honest limitations (radial blur ≠ depth blur, sharpen ≠ true super-resolution, no MP4
-crash-finalize) are documented in `docs/ARCHITECTURE.md`.
+## Status & honest limitations
+
+Complete implementation; domain logic is unit-tested (169 tests) and framework code is compile-verified on CI.
+Camera/GL behavior requires on-device confirmation — CI cannot exercise a real camera. Known limitations
+(radial blur ≠ depth blur, sharpen ≠ true super-resolution, no MP4 crash-finalize) are documented in
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
+## License
+
+[MIT](LICENSE) © 2026 MeYashverma. Built in the open.
