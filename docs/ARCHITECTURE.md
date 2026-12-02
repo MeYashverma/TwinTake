@@ -14,6 +14,11 @@ domain/   Pure Kotlin, zero Android deps, JUnit-tested locally + CI
   Bitrates          bitrate table (res×fps×codec), storage-time estimate
   WhiteBalance      temp/tint → RGGB COLOR_CORRECTION_GAINS
   EisMath           gyro low-pass, horizon roll, warp clamp inside crop margin
+  Orientation       ST baked-rotation detection, sensor→display rotation, upright buckets + hysteresis
+  LevelMath         gravity-projection horizon roll (robust at all pitch) + display remap
+  SamplerRoll       screen-space isotropic horizon roll (A⁻¹·R·A); pixel-map anisotropy probe
+  UiLayout          adaptive breakpoint model (width classes, rails, window clamp) — Iteration 24
+  PhotoCropGeometry uniform upright-space photo crops (no stretch)
   FileNaming        take filenames (project, take#, P/L, optional datetime)
   TimeFormat        timer / storage-duration formatting
   TrimPlan          sync-frame-aligned trim ranges
@@ -235,3 +240,36 @@ Camera2 (front, concurrent mode) ──SurfaceTexture(OES)─┤
 - **Encode diagnostics**: one-shot `TwinTakeRec` "ENC geom" log (stream dims, rotation, upright aspect,
   encoder px) for device verification. 4K timing relies on previews-first + encoder low-latency keys; a
   dedicated shared-context encoder thread is the documented next step if 4K drops recur.
+
+## Iteration 24 additions (2026-12-01) — orientation accuracy, geometry & adaptive UI
+
+Full root-cause report: [`ITER24-RESEARCH.md`](ITER24-RESEARCH.md); audit + device procedures:
+[`AUDIT-ORIENTATION-01.md`](AUDIT-ORIENTATION-01.md).
+
+- **Horizon roll source (`camera/GyroStabilizer.kt`)**: horizon lock now uses the **gravity-projection
+  roll** (`LevelMath.rollFromRotationMatrix`), not `getOrientation()[2]` (gimbal-degenerate at pitch ≈±90°,
+  which caused huge counter-rotation for a tiny tilt). Gated on `levelValid`, remapped via
+  `forDisplay(levelRoll, quarterTurns, 0)`, clamped to ±`EisMath.rollCapacityDeg`. The level indicator stays
+  horizon-only and never rotates the image unless horizon lock is enabled.
+- **Isotropic roll (`domain/SamplerRoll.kt`, `gl/TexTransform.kt`)**: the horizon roll is applied as a
+  **screen-space** rotation `A⁻¹·R(ψ)·A` (`A = diag(viewportW, viewportH)`), not in normalized sensor space.
+  The pixel map is provably isotropic for any roll (anisotropy 1.00000 vs the old 1.1628 at 15°) — a square
+  stays a square. `TexTransform.build` gained `outputAspect`; the upright rotation stays texture-space.
+- **Single device-rotation source (`domain/CropGeometry`, `CameraViewModel`)**: `quarterTurns` (gravity) is
+  the only physical-rotation input; `displayRotationDeg` is no longer added (it double-counted once the UI
+  unlocked). `windowManager`/`displayRotationDeg()` removed. Upright buckets gained **10° hysteresis**
+  (`Orientation.quarterTurnsStable`) so noise near a 45° boundary never snaps the image 90°.
+- **Front cover aspect (`gl/RenderThread.kt`)**: `drawFront` derives aspect/texel/outputAspect from the real
+  front stream dims (`frontInputSurface(w,h)`), not a hardcoded 1280×720.
+- **Adaptive UI (`domain/UiLayout.kt`, `ui/camera/CameraScreen.kt`)**: activity unlocked (`fullSensor` +
+  `smallestScreenSize` configChanges). Decisions from actual window dimensions (Material 600/840 width
+  classes; "expanded" = shorter side ≥600dp so a rotated phone keeps compact rails). Portrait keeps its
+  hierarchy; landscape is a designed **left context rail / maximized center preview / right control rail**,
+  both rails scrollable, manual as a left side panel. PIP main is orientation-aware; mini + guide clamp via
+  the tested `UiLayout.clampWindowOrigin` (reposition on rotation, no reset). Insets/cutouts handled.
+- **Lifecycle (P7)**: `configChanges` keeps the activity alive; the camera session targets the RenderThread's
+  input SurfaceTextures (not the preview SurfaceViews), so rotation never reopens the camera. Recording
+  encoder dims lock at start; manual/zoom/PIP/guide/layout survive rotation (ViewModel state).
+- **Tests**: +`SamplerRollTest`, `OrientationModelTest`, `UiLayoutTest`, +5 `OrientationTest`. Domain 289/0
+  (35 classes); CI **296/296**. All hardware behavior **[needs device]** — see the audit's calibration +
+  17-item device list. No device screenshots captured; schematic diagrams in `docs/assets/orientation/`.

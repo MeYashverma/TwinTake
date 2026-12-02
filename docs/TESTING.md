@@ -2,7 +2,7 @@
 
 ## Automated (run on every push via `.github/workflows/build.yml`)
 - `:app:assembleDebug` — full Compose + Camera2 + GL + MediaCodec compile, APK artifact.
-- `:app:testDebugUnitTest` — **267 unit tests** (260 domain + 7 UI-state). Domain: crop geometry +
+- `:app:testDebugUnitTest` — **296 unit tests** (289 domain + 7 UI-state). Domain: crop geometry +
   center-crop aspect + exact UV cover-fit, zoom split, format fallbacks, bitrates/storage, white
   balance, EIS clamp + rate-independent damping, manual mapping, filenames, trim, time formatting,
   orientation + effective aspect rotation, guide-map real-crop + tap mapping + crop-pan clamp,
@@ -10,14 +10,18 @@
   arc-zoom ruler geometry. **Iteration 23 adds:** independent RAW/HEIC/Ultra HDR format selection +
   per-format gating, zoom interpolation + hardware-crop throttle, camera-selection mode separation +
   reopen logic, capability-diagnostic formatting, dynamic-guide geometry across 2×–100× with
-  hysteresis. **UI-state (CI):** active facing/Front-Back derived per mode, Photo↔Video transitions,
+  hysteresis. **Iteration 24 adds:** screen-space isotropic horizon roll (`SamplerRollTest` — pixel-map
+  anisotropy = 1.0 at ψ 0/5/10/15° across sensors + uprights, horizon sign), sensor→display rotation +
+  level remap (`OrientationModelTest`), adaptive-layout breakpoints + both landscape directions +
+  tablet/foldable + window clamping (`UiLayoutTest`), upright-bucket hysteresis (`OrientationTest` +5).
+  **UI-state (CI):** active facing/Front-Back derived per mode, Photo↔Video transitions,
   reversible PIP toggle, layout-toggle preserves camera selection.
 
 ## Local sandbox verification (this environment)
 - Domain logic compiled + executed with a JDK (PyPI `jdk4py`) + Kotlin compiler (embedded in the
-  Kotlin Jupyter wheel) against a JUnit-compatible harness: **260/260 pass (32 classes)**.
+  Kotlin Jupyter wheel) against a JUnit-compatible harness: **289/289 pass (35 classes)**.
 - Framework code (`camera/`, `gl/`, `record/`, `photo/`, `data/PhotoRepository` + `TakeRepository`)
-  compile-checked against AOSP `android.jar` (API 35): **0 errors / 127 classes**. Iteration 23 added
+  compile-checked against AOSP `android.jar` (API 35): **0 errors / 132 classes**. Iteration 23 added
   `HeifEncoder` (reflective `HeifWriter`), the RAW/JPEG_R `PhotoCaptureEngine`, gain-map-preserving
   `PhotoProcessor`, coalesced hardware zoom, and the per-camera capability diagnostic.
 - Compose UI cannot compile locally (androidx artifacts unreachable); CI is authoritative for it.
@@ -444,3 +448,44 @@ ExifTool / MediaInfo. The capability report is at **Settings → Developer → C
 ## Known limits to confirm are graceful (not crashes)
 - MP4 after process crash → orphaned pending items cleaned on next launch (no corrupt gallery file).
 - 4K60 dual-encode on weak SoCs → disabled combo with reason, never a hard failure.
+
+## Iteration 24 device checklist — orientation, geometry & adaptive UI (all [needs device])
+
+> No device/emulator in this sandbox. **Green CI (296 tests) is NOT acceptance** for camera/GL behavior.
+> Full procedures + the isotropy proof are in [`AUDIT-ORIENTATION-01.md`](AUDIT-ORIENTATION-01.md). Verify
+> the **saved photo and encoded video**, not just the preview. Target: OPPO CPH2731, Android 16.
+
+### Geometry calibration (P8)
+- [ ] Square target at 1×, centered: saved-photo side ratio 1.00 ± 0.01 in portrait + both landscapes,
+      horizon lock ON and OFF (the new roll math is provably isotropic; this confirms renderer wiring).
+- [ ] Horizon-line test, lock ON: tilt +5°/+15°/−5°/−15° → saved horizon stays level (±1°), no squeeze.
+- [ ] Same 5°/15° sequence in landscape-left AND landscape-right. Record before/after only if captured.
+- [ ] Lock OFF: level bubble moves but the image does NOT rotate; no distortion at any tilt.
+- [ ] Near-45° jiggle ±3°: upright does not snap 90° (hysteresis); deliberate >55° rotation switches promptly.
+
+### Orientation correctness (P1/P3)
+- [ ] Preview upright in all 4 device uprights, rear + front; front mirror correct; no double rotation.
+- [ ] Photo in all 4 uprights × rear/front: correct dimensions, EXIF NORMAL, no double rotate/mirror.
+- [ ] Photo all lenses (50MP wide, mono) + formats (JPEG/HEIC/RAW/Ultra HDR): orientation correct.
+- [ ] Video 4K30 + 1080p60, portrait + landscape files: upright, no squeeze, audio in sync.
+- [ ] Front/Back concurrent: both feeds upright, no squeeze.
+
+### Adaptive UI (P4/P5/P6)
+- [ ] Portrait: existing hierarchy intact, large viewfinder, no overlap/clipping.
+- [ ] Landscape-left + landscape-right: left context rail / max center preview / right control rail;
+      both rails scroll on short windows; nothing clipped; sliders not compressed.
+- [ ] Manual panel opens as a left side panel in landscape; EV/ISO/shutter/temp/tint/focus/blur values
+      survive rotation.
+- [ ] PIP + guide: drag/resize, then rotate → windows reposition without clipping or reset; guide shows
+      the real crop; PIP main is 9:16 upright / 16:9 sideways.
+- [ ] Foldable/tablet (if available): expanded rails, cutouts/insets respected.
+
+### Lifecycle (P7)
+- [ ] Rotate (and slight tilt) does NOT reopen the camera — logcat shows no `CameraEngine.open` on rotation;
+      no black frames; zoom/manual/PIP/guide/layout preserved.
+- [ ] Rotate DURING recording: encoder size unchanged, no restart, file plays upright; orientation policy
+      preserved.
+
+### Regression (P12) + stock-camera comparison (P11)
+- [ ] All Iter-23 photo + video features intact; zoom smooth (no jitter/lag reintroduced).
+- [ ] Compare color/exposure/framing vs the stock camera in portrait + both landscapes.

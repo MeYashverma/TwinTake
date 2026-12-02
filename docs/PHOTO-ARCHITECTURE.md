@@ -188,8 +188,17 @@ downscaleToTier(w, h, maxPixels): Pair<Int,Int>           // only shrink; preser
 Rounding rule: compute the ideal float rect, round left/top down and right/bottom to nearest, clamp to
 `[0, bmpW/H]`, guarantee width/height ≥ 1 and exact target aspect within 1px. The crop is taken from the
 **normalized sensor bitmap** (EXIF normalized), then rotated by `outputRotation(sensorOrientation,
-front, quarterTurns, displayRot)` and front-mirrored when `mirrorFront`. EXIF orientation is written as
-1 (already upright) so viewers don't double-rotate.
+front, quarterTurns, displayRotationDeg = 0)` and front-mirrored when `mirrorFront`. EXIF orientation is
+written as 1 (already upright) so viewers don't double-rotate.
+
+> **Iteration 24:** `displayRotationDeg` is now **always 0** — `quarterTurns` (gravity) is the single
+> device-rotation source for preview *and* photo, so unlocking the UI to landscape cannot double-rotate
+> the still. The upright buckets gained 10° hysteresis (`Orientation.quarterTurnsStable`). The photo
+> orientation **order is unchanged and verified correct**: sensor JPEG → EXIF normalize → upright pixel
+> rotation → mirror → upright-space crop → style grade → encode (EXIF NORMAL). No double rotate/mirror;
+> full-resolution composition preserved. The preview's horizon roll moved to an isotropic screen-space
+> rotation (`SamplerRoll`); a still is never rolled (EIS/horizon is video-only). See
+> [`AUDIT-ORIENTATION-01.md`](AUDIT-ORIENTATION-01.md). Per-orientation/lens/format capture is **[needs device]**.
 
 **Zoom/pan parity:** the preview's effective crop = base dual-aspect crop → `scaledAboutCenter(glScale)`
 (digital zoom beyond hardware max) → `shifted(pan)` (guide-map range). The photo applies the **same**
