@@ -214,7 +214,12 @@ compression). Capture `adb logcat -s TwinTakeRec` for the real `anchorUs` / drop
 - `5cb5de8` — playback lifecycle + single audible stream (P2, P4)
 - `9652eb7` — 4K start origin anchor + instrumentation (P3 record side)
 - `19ec546` — guide map, AF, level, clipping, PiP, aspects, 60fps (P1, P3 GL, P5–P10)
-- `<docs>` — AUDIT-15, TESTING, napkin, RESEARCH/ARCHITECTURE, README (this commit)
+- `bc48168` — AUDIT-15, TESTING, napkin, RESEARCH/ARCHITECTURE, README
 
-**PR #2 remains OPEN. Nothing merged, released, or branch-deleted.** Final hash + CI result are
-reported in the delivery message after the push.
+**CI:** run **46885171253** on `bc48168` → **SUCCESS** (`build => success`). The build job runs
+`./gradlew :app:assembleDebug :app:testDebugUnitTest` with `set -o pipefail`, so success means the APK
+compiled (including every `ui/` change) **and all unit tests passed on CI**. Artifacts:
+`TwinTake-debug-apk` **14,490,519 B**, `unit-test-reports` **26,843 B**. Local harness: **149/149**.
+
+**PR #2 remains OPEN. Nothing merged, released, or branch-deleted.** (A subsequent docs-only commit
+may carry this filled-in CI result; the code under test is `19ec546`.)
