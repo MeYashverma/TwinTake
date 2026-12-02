@@ -37,9 +37,9 @@ import com.twintake.camera.ui.theme.OnCamera
 import com.twintake.camera.ui.theme.WarnAmber
 
 /**
- * iOS-style Photographic Styles tuner (Iteration 17). A 2D dot pad (x = color/warmth, y = tone), an
- * undertone slider, and a row of named presets. Live grade is applied in GL to preview + recording.
- * The pad thumb and slider are bounded to [-1,1]; presets are starting points the pad builds on.
+ * Compact iOS-style Photographic Styles tuner (Iteration 18). A small 2D dot pad (x = color/warmth,
+ * y = tone) + a thin undertone slider + a compact preset strip, in a tight liquid-glass panel that
+ * sits low over the viewfinder without covering it. Live grade applied in GL (preview + recording).
  */
 @Composable
 fun StylesSheet(
@@ -53,20 +53,23 @@ fun StylesSheet(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    GlassPanel(modifier = modifier.fillMaxWidth(), corner = 28.dp, contentPadding = 16.dp) {
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    GlassPanel(modifier = modifier.fillMaxWidth(), corner = 22.dp, contentPadding = 12.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Photographic Styles", style = MaterialTheme.typography.titleSmall, color = OnCamera)
+                Text(
+                    PhotographicStyle.preset(presetId).label.uppercase(),
+                    style = MaterialTheme.typography.labelSmall, color = OnCamera, maxLines = 1,
+                )
                 Box(
-                    Modifier.size(28.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f))
+                    Modifier.size(22.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f))
                         .clickable(onClick = onClose),
                     contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Filled.Close, "Close styles", tint = OnCamera, modifier = Modifier.size(16.dp)) }
+                ) { Icon(Icons.Filled.Close, "Close styles", tint = OnCamera, modifier = Modifier.size(13.dp)) }
             }
 
-            // 2D dot pad.
+            // Compact 2D dot pad.
             Box(
-                Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(18.dp))
+                Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(14.dp))
                     .background(Color.White.copy(alpha = 0.06f))
                     .pointerInput(Unit) {
                         detectDragGestures { change, _ ->
@@ -77,59 +80,56 @@ fun StylesSheet(
                         }
                     },
             ) {
-                Canvas(Modifier.fillMaxWidth().height(180.dp)) {
-                    val cols = 9; val rows = 7
+                Canvas(Modifier.fillMaxWidth().height(120.dp)) {
+                    val cols = 9; val rows = 5
                     for (i in 0 until cols) for (j in 0 until rows) {
-                        val x = size.width * (i + 0.5f) / cols
-                        val y = size.height * (j + 0.5f) / rows
-                        drawCircle(Color.White.copy(alpha = 0.25f), radius = 1.6.dp.toPx(), center = Offset(x, y))
+                        drawCircle(
+                            Color.White.copy(alpha = 0.25f), radius = 1.4.dp.toPx(),
+                            center = Offset(size.width * (i + 0.5f) / cols, size.height * (j + 0.5f) / rows),
+                        )
                     }
-                    // Thumb.
                     val tx = size.width * (padX + 1f) / 2f
                     val ty = size.height * (1f - padY) / 2f
-                    drawCircle(Color.White.copy(alpha = 0.25f), radius = 12.dp.toPx(), center = Offset(tx, ty))
-                    drawCircle(Color.White, radius = 6.dp.toPx(), center = Offset(tx, ty))
+                    drawCircle(Color.White.copy(alpha = 0.25f), radius = 10.dp.toPx(), center = Offset(tx, ty))
+                    drawCircle(Color.White, radius = 5.dp.toPx(), center = Offset(tx, ty))
                 }
             }
 
-            // Undertone slider.
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("UNDERTONE", style = MaterialTheme.typography.labelSmall, color = Muted)
-                Box(
-                    Modifier.fillMaxWidth().height(28.dp).clip(RoundedCornerShape(14.dp))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .pointerInput(Unit) {
-                            detectDragGestures { change, _ ->
-                                change.consume()
-                                onUndertone(((change.position.x / size.width) * 2f - 1f).coerceIn(-1f, 1f))
-                            }
-                        },
-                ) {
-                    Canvas(Modifier.fillMaxWidth().height(28.dp)) {
-                        val x = size.width * (undertone + 1f) / 2f
-                        drawRoundRect(WarnAmber.copy(alpha = 0.5f), cornerRadius = CornerRadius(14.dp.toPx()))
-                        drawCircle(Color.White, radius = 9.dp.toPx(), center = Offset(x, size.height / 2))
-                    }
+            // Thin undertone slider.
+            Box(
+                Modifier.fillMaxWidth().height(22.dp).clip(RoundedCornerShape(11.dp))
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, _ ->
+                            change.consume()
+                            onUndertone(((change.position.x / size.width) * 2f - 1f).coerceIn(-1f, 1f))
+                        }
+                    },
+            ) {
+                Canvas(Modifier.fillMaxWidth().height(22.dp)) {
+                    val x = size.width * (undertone + 1f) / 2f
+                    drawRoundRect(WarnAmber.copy(alpha = 0.4f), cornerRadius = CornerRadius(11.dp.toPx()))
+                    drawCircle(Color.White, radius = 7.dp.toPx(), center = Offset(x, size.height / 2))
                 }
             }
 
-            // Presets.
+            // Compact preset strip.
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 for (p in PhotographicStyle.presets) {
                     val active = p.id == presetId
                     Text(
                         p.label,
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelSmall,
                         color = if (active) Color(0xFF101014) else OnCamera,
                         maxLines = 1,
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
                             .background(if (active) WarnAmber else Color.White.copy(alpha = 0.10f))
                             .clickable { onPreset(p.id) }
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
                     )
                 }
             }

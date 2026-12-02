@@ -200,7 +200,7 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
                     onPreset = viewModel::setStylePreset, onPad = viewModel::setStylePad,
                     onUndertone = viewModel::setStyleUndertone, onClose = viewModel::toggleStyles,
                     modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
-                        .padding(start = 12.dp, end = 12.dp, bottom = 150.dp),
+                        .padding(start = 16.dp, end = 16.dp, bottom = 118.dp),
                 )
             }
         }
