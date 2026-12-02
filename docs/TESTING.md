@@ -2,12 +2,13 @@
 
 ## Automated (run on every push via `.github/workflows/build.yml`)
 - `:app:assembleDebug` — full Compose + Camera2 + GL + MediaCodec compile, APK artifact.
-- `:app:testDebugUnitTest` — 81 domain tests (crop geometry, zoom split, format fallbacks,
-  bitrates/storage, white balance, EIS clamp, manual mapping, filenames, trim, time formatting).
+- `:app:testDebugUnitTest` — 86 domain tests (crop geometry + center-crop aspect, zoom split, format
+  fallbacks, bitrates/storage, white balance, EIS clamp + rate-independent damping, manual mapping,
+  filenames, trim, time formatting, orientation).
 
 ## Local sandbox verification (this environment)
 - Domain logic compiled + executed with a JDK (PyPI `jdk4py`) + Kotlin compiler (embedded in the
-  Kotlin Jupyter wheel) against a JUnit-compatible harness: **81/81 pass**.
+  Kotlin Jupyter wheel) against a JUnit-compatible harness: **86/86 pass**.
 - Framework code (`camera/`, `gl/`, `record/`, `data/TakeRepository`) compile-checked against AOSP
   `android.jar` (API 35). Caught + fixed a real API-name bug (`LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION`).
 - Compose UI cannot compile locally (androidx artifacts unreachable); CI is authoritative for it.
@@ -43,16 +44,20 @@ Run on a recent flagship (concurrent + 4K60 capable) AND a mid-range phone (fall
       the offset is always added on top (baked or not), preview AND both recordings.
 - [ ] Tap the viewfinder to focus there (tap maps through the panel crop + output rotation).
 
-### Viewfinder layout (batch 4 — ContentCam PiP/Split)
-- [ ] Layout Switcher sits right of Record (between Record and Projects) and toggles PiP ↔ Split in
-      BOTH camera modes. PiP is the default.
-- [ ] Single Lens PiP: full-screen edge-to-edge 9:16 main behind translucent bars + floating draggable
-      16:9 mini (rounded corners, subtle border, own crosshair/grid, expand/swap icon bottom-right).
-- [ ] Single Lens Split: 9:16 stacked over 16:9, centered between the bars.
+### Viewfinder layout (batch 5 — ContentCam 2-mode PiP/Split)
+- [ ] Layout Switcher (right of Record, before Projects) toggles PiP ↔ Split in BOTH camera modes;
+      exactly TWO modes (no 3rd swapped/squeezed state). PiP is the default.
+- [ ] REGRESSION (was black): toggling PiP ↔ Split is INSTANT with ZERO black frames; the camera never
+      restarts (surfaces persist, only re-positioned/resized).
+- [ ] REGRESSION (was stretched): 16:9 PiP / Front PiP / split boxes are center-cropped, NOT squashed —
+      a circle stays round and vertical lines stay vertical in both 9:16 and 16:9.
+- [ ] Single Lens PiP: full-screen 9:16 main + draggable center-cropped 16:9 mini, default middle-right
+      above the zoom bar (rounded corners, subtle border, own crosshair/grid, expand icon bottom-right).
+- [ ] Single Lens Split: true 9:16 stacked over true 16:9, both live, centered between the bars.
 - [ ] Front/Back PiP: full-screen Rear + floating 9:16 Front mini above the bottom controls.
-- [ ] Front/Back Split: Back | Front side-by-side 9:16, centered.
-- [ ] Drag the mini around → it moves, clamped so it never covers the zoom pills / Record button.
-- [ ] Expand/swap icon promotes the mini to the main view (and vice versa); tracker follows the main.
+- [ ] Front/Back Split: Back | Front side-by-side 9:16, clean rounded corners, centered.
+- [ ] Drag the mini → it moves, clamped so it never covers the zoom pills / Record button.
+- [ ] Expand icon (↗↙) switches Mode 1 ↔ Mode 2 (PiP ↔ Split), NOT just re-centering the box.
 - [ ] Split panels never overlap the zoom pills / Record button (they live between the bars).
 
 ### Camera lifecycle (batch 4 — was crashing on resume/disconnect)
@@ -63,18 +68,26 @@ Run on a recent flagship (concurrent + 4K60 capable) AND a mid-range phone (fall
 - [ ] Zoom / manual / tap-focus during teardown never throw (guarded setRepeatingRequest).
 - [ ] Cold launch does not double-open the camera (resume only re-opens after a pause/drop).
 
-### Zoom
+### Zoom (batch 5 — compact bar + tracker placement)
 - [ ] Dial + pinch + presets smoothly reach 100x via CONTROL_ZOOM_RATIO (SCALER_CROP_REGION on <API30).
-- [ ] Zoom mini viewfinder appears at >=15x: the 1x wide feed with a live amber tracking box for the
-      zoomed region (GL-drawn, preview only — never recorded).
+- [ ] Remaining-time text ("14h 10 min left") sits cleanly ABOVE the zoom pills — no overlap with ticks.
+- [ ] Zoom bar compact by default (pills only); the fine tick ruler auto-shows while scrubbing/pinching
+      and auto-hides ~2s after the last change.
+- [ ] Zoom mini viewfinder appears at >=15x in the UPPER-RIGHT (1x wide feed + live amber reticle,
+      GL-drawn, preview only — never recorded), clear of the top bar and the middle-right 16:9 PiP.
 - [ ] Ultrawide 0.5x available only on devices reporting zoomMin<1.
 - [ ] Zoom-lock toggle reduces shake at 50x+ (larger crop margin).
 
-### Stabilization
-- [ ] Stabilisation on vs off visibly steadier; horizon line stays level within ±15°.
-- [ ] Active at 4K60 on supported devices: PREVIEW_STABILIZATION (API33+) or ON set as a session
-      parameter, plus gyro EIS crop with headroom (no black edges). Where the HAL can't stabilize
-      4K60 it reports OFF and the gyro EIS keeps footage steady.
+### Stabilization (batch 5 — preview + recordings, up to 4K60)
+- [ ] REGRESSION (was shaky): hand shake / micro-jitter visibly reduced in BOTH the live preview AND the
+      recorded video; intentional pans stay smooth; no black edges from the warp.
+- [ ] Zoomed framing (10x–100x) stays steady; damping increases with zoom. Ultra stabilisation toggle
+      smooths harder. Horizon line stays level within ±15°.
+- [ ] Hardware: PREVIEW_STABILIZATION (API33+) stabilizes the GL-fed stream (viewfinder + recording);
+      else video ON + OIS (when supported), capability-gated so they don't disable each other.
+- [ ] Active at 4K60 on supported devices; where the HAL can't stabilize 4K60 it reports OFF and the
+      gyro EIS (FASTEST gyro + rotation-vector complementary filter, ~12% overscan) keeps footage steady.
+- [ ] FPS locked: ffprobe shows constant frame rate; no low-light FPS drop (AE_TARGET_FPS_RANGE fixed).
 - [ ] Level indicator turns green at ≤1° roll.
 
 ### Manual controls

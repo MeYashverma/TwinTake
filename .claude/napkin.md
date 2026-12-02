@@ -96,14 +96,40 @@
    the initial open). `appInForeground` idles the ticker when backgrounded.
 4. **Thermal cold-launch**: VM `thermalGraceUntilMs = now+8000`; onThermal suppresses banner during grace
    (safety fallbacks still act). Thresholds unchanged (SEVERE/CRITICAL/EMERGENCY).
-5. **ContentCam layouts**: `PreviewLayout{PIP,SPLIT}` + `previewSwapped` in CameraUiState; VM `toggleLayout`/
-   `swapPreview`. CameraScreen: PiP = MainPreview (contain-shaped 9:16/16:9 full-screen behind HUD) +
-   draggable PipMini (rounded PreviewFrame, own PreviewGuides, OpenInFull swap icon, `setZOrderMediaOverlay(true)`
-   so mini stacks above main, below Compose HUD). Split = SplitPanels (Single stacked 9:16/16:9; Front/Back
-   side-by-side), centered in the weight(1f) region between bars (zero overlap with zoom/Record). Layout
-   Switcher in BottomControls right of Record, before Projects (VideoLibrary). Yellow AE/AF LOCK badge
-   (AeAfLockBadge) at viewfinder top; tap-and-hold toggles. TimeFormat.storageDuration → "20h 23 min".
-   FullSensorGuides left defined but UNUSED (obsolete); don't call it.
+5. **ContentCam layouts**: `PreviewLayout{PIP,SPLIT}` in CameraUiState; VM `toggleLayout`. Layout Switcher
+   in BottomControls right of Record, before Projects (VideoLibrary). Yellow AE/AF LOCK badge at viewfinder
+   top; tap-and-hold toggles. TimeFormat.storageDuration → "20h 23 min". FullSensorGuides defined but UNUSED.
+   **[SUPERSEDED by Iteration 5]** The batch-4 `previewSwapped`/`swapPreview` "3rd mode" and the
+   per-layout MainPreview/PipMini/SplitPanels (which recreated SurfaceViews on toggle → black frames) are
+   removed. See Iteration 5 for the persistent-surface 2-mode design.
+
+## Iteration 5 — rendering/layouts/stabilization (2026-12-02), CI 46822871022 green, 86 tests
+1. **Center-crop (no stretch)**: `CropGeometry.coverToAspect(crop,sensorW,sensorH,rotation,surfaceW,surfaceH)`
+   shrinks the longer output axis about the crop center so the sampled region's screen aspect == surface
+   aspect. `RenderThread.drawBack/drawFront` apply it to EVERY feed (previews + encoders, back + front)
+   before TexTransform. Use `rotation + rotationOffset` for the swap test. No-op when aspects already match.
+2. **Zero-black layout toggle**: the two preview SurfaceViews are PERSISTENT (always composed in
+   `PreviewStage`); PiP<->Split only changes their Geo (offset/size). `attachPreviewA/B` skip if the same
+   Surface object; `RenderThread.setPreviewSurfaces` tracks previewASurface/previewBSurface and only
+   recreates an EGL window on a genuinely new Surface. WindowSurface.makeCurrent re-queries EGL size each
+   frame. Camera2 session is NEVER touched on toggle. Stage rect measured via onGloballyPositioned +
+   boundsInRoot on the HUD center spacer; geometry helpers containGeo/miniGeo/stackedGeo/sideBySideGeo (px).
+3. **Exactly 2 modes**: removed previewSwapped/swapPreview. PiP expand icon (OpenInFull) → toggleLayout
+   (Mode1<->Mode2), NOT re-center. Single PiP mini default middle-right of stage, draggable (clamped).
+   Single Split stacked 9:16/16:9; Front/Back Split side-by-side. Mini uses setZOrderMediaOverlay(true).
+4. **Zoom bar**: `ZoomBar` (ZoomControls.kt) — remaining-time Text ABOVE pills; ruler (DialSlider) in
+   AnimatedVisibility, auto-show on any state.zoom change (LaunchedEffect(state.zoom), skip first), hide
+   2s after last change. Added `androidx.compose.animation:animation` dependency. Tracker moved to
+   upper-right (x=width-bw-margin, topMargin=12% height) so it clears the top bar + middle-right PiP.
+5. **Gyro EIS**: GyroStabilizer subscribes TYPE_GYROSCOPE FASTEST + ROTATION_VECTOR FASTEST. Warp dx/dy from
+   rotation-vector low-pass (correct sign, drift-free); gyro roll for high-freq roll. Rate-independent
+   alpha = EisMath.alphaForDt(dt, timeConstantSeconds(zoom,zoomLock,ultra)); damping grows with zoom + ultra.
+   Applied to preview AND recordings (shared RenderParams eisDx/eisDy/eisInset/rollDeg). `ultraStabilization`
+   AppSettings + Settings toggle. Don't switch dx/dy to raw integrated gyro yaw/pitch (sign inverts with tilt).
+6. **Hardware stab + FPS lock**: applyStabilization = PREVIEW_STABILIZATION(API33+) > video ON (+OIS if
+   hasOis) > OIS. `LensCapabilities.aeFpsRanges` + `bestFpsRange(target)` (prefer [fps,fps]); CameraEngine.lockFps
+   uses it instead of Range(fps,fps). GL paced by onFrameAvailable + eglPresentationTime = ST timestamp
+   (preview) / clock-mapped PTS (encoder).
 
 ## Domain Behavior Guardrails
 1. **[2026-12-01] Dual-format crop rule (ContentCam parity)**: portrait = full sensor height,
