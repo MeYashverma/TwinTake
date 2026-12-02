@@ -41,12 +41,11 @@
    offset = device-specific HAL pre-rotation. Do instead: use the user calibration
    `AppSettings.rotationOffset` (Settings → Preview & video rotation: Auto/+90/+180/+270), applied
    in the ticker to BOTH preview and recordings. Don't "fix" TexTransform sign blindly.
-3. **[2026-12-02] Viewfinder: Single Lens = ONE full-screen viewfinder (whole upright sensor, raw,
-   fit-width) with translucent 9:16/16:9 crop guides (`FullSensorGuides`, Compose, never recorded);
-   Front/Back = side-by-side Back|Front panels (`PreviewFrame` corner slivers + red recording border).**
-   User REJECTED the tiny stacked previews — do NOT re-introduce them. `RenderParams.previewFullScreen`
-   switches the GL path (`drawFullScreen` vs `drawBack`). Split view only in Front/Back + review.
-   Preview is raw (no EIS warp/inset) so crop guides align; EIS goes to the recordings only.
+3. **[2026-12-02] Viewfinder history.** Batch 3 made Single Lens ONE full-screen raw-sensor viewfinder
+   with crop guides and reserved split for Front/Back. **[SUPERSEDED by Iteration 4]** The user now
+   wants BOTH PiP and Split layouts in BOTH modes via a Layout Switcher. `previewFullScreen` /
+   `drawFullScreen` / `FullSensorGuides` are removed/unused; GL now draws each output's exact crop into
+   each surface and Compose shapes the layout. Do NOT re-introduce the full-screen-only rule.
 4. **[2026-12-01] Front/Back = TWO separate 9:16 files** (back→portrait encoder, front→landscape
    encoder sized portrait via `DualRecorder(frontBack=true)`), NOT a PiP composite.
    `FormatSelection` forces landscape=HD in FRONT_BACK so both always record. Review labels
@@ -56,10 +55,11 @@
 
 ## Iteration 3 — device bug batch (2026-12-02), CI 46813476354 green, 81 tests
 1. **Orientation**: rotation = SENSOR_ORIENTATION + LENS_FACING + Display.getRotation() (ViewModel
-   `displayRotationDeg()` via WindowManager.defaultDisplay). `domain/Orientation.stRotationDegrees`
-   detects a rotation already baked into the SurfaceTexture matrix (dominant off-diagonals) and
-   `TexTransform` subtracts it → upright on standard AND pre-rotating HALs. Front mirror + independent
-   front/back transforms. Calibration `rotationOffset` kept as fallback. Tests in OrientationTest.
+   `displayRotationDeg()` via WindowManager.defaultDisplay). Front mirror + independent front/back
+   transforms. Calibration `rotationOffset` kept as fallback. Tests in OrientationTest.
+   **[SUPERSEDED by Iteration 4]** The batch-3 `stRotationDegrees` + *subtraction* approach produced a
+   180° upside-down preview on the user's phone (wrong sign). Do NOT reintroduce subtraction — see the
+   baked-rotation detector below.
 2. **Manual controls = compact tab bar** (`ManualDrawer`, enum ManualTab EV/Temp/Tint/ISO/Shutter/Blur,
    one active DialSlider + Reset). Wiring already correct: updateManual → engine.setManual → applyManual
    sets CONTROL_AE_EXPOSURE_COMPENSATION / SENSOR_SENSITIVITY / SENSOR_EXPOSURE_TIME / COLOR_CORRECTION_GAINS
@@ -75,6 +75,35 @@
    AOSP: hardware EIS only guaranteed <=1080p30, may report OFF at 4K60 → gyro EIS crop carries it.
    EIS headroom: `RenderParams.eisInset` = EisMath.margin, `TexTransform` insets crop so warp/roll never
    exposes black edges. Applied to recordings (drawBack), NOT the raw full-screen preview.
+
+## Iteration 4 — orientation/lifecycle/ContentCam layouts (2026-12-02), CI 46818128596 green, 81 tests
+1. **Orientation FIX (180° upside-down)**: read `getTransformMatrix` FIRST. `Orientation.stHasBakedRotation(st)`
+   = offDiag(max|st[1]|,|st[4]|) > diag(max|st[0]|,|st[5]|) && offDiag>=0.5 (pure flip/scale is diagonal;
+   baked 90/270 makes off-diagonals dominate). `appliedRotation(desired,baked,calibration)` =
+   norm((baked?0:desired)+calibration). NO subtraction, NO stacking SENSOR_ORIENTATION on a baked matrix,
+   NO manual `1-v` (ST supplies the Y-flip; quad UVs standard 0..1). `TexTransform.build(...,calibration)`
+   uses it. MP4: GL bakes upright pixels → `VideoEncoder` sets `KEY_ROTATION=0` explicitly. Don't revert.
+2. **GL contract**: RenderThread always draws the EXACT output crop filling each surface; Compose shapes
+   surfaces to output aspect + decides layout. `setPreviewSurfaces(a,b)` (a=portrait/back, b=landscape
+   (Single) or front (Front/Back)). previewB is NOT gated by landscapeEnabled (mini always shows).
+   `RenderParams.rotationOffset` + `previewSwapped` (tracker rides the main surface). Encoders gated by
+   FrameClock.pts; EIS inset on recordings only.
+3. **Camera2 lifecycle**: open/close serialized on camera thread under `synchronized(lock)` + `isClosing`.
+   `repeat()` guards every setRepeatingRequest with isClosing/session-null + try/catch
+   (IllegalStateException|CameraAccessException) → sets `needsReopen`, no error spam. onDisconnected/
+   onError → `releaseDeviceLocked` + needsReopen. VM `onActivityResume`/`onActivityPause` (LifecycleEventObserver
+   in CameraScreen + onDispose close); re-open only if `closedByPause || engine.needsReopen` (never race
+   the initial open). `appInForeground` idles the ticker when backgrounded.
+4. **Thermal cold-launch**: VM `thermalGraceUntilMs = now+8000`; onThermal suppresses banner during grace
+   (safety fallbacks still act). Thresholds unchanged (SEVERE/CRITICAL/EMERGENCY).
+5. **ContentCam layouts**: `PreviewLayout{PIP,SPLIT}` + `previewSwapped` in CameraUiState; VM `toggleLayout`/
+   `swapPreview`. CameraScreen: PiP = MainPreview (contain-shaped 9:16/16:9 full-screen behind HUD) +
+   draggable PipMini (rounded PreviewFrame, own PreviewGuides, OpenInFull swap icon, `setZOrderMediaOverlay(true)`
+   so mini stacks above main, below Compose HUD). Split = SplitPanels (Single stacked 9:16/16:9; Front/Back
+   side-by-side), centered in the weight(1f) region between bars (zero overlap with zoom/Record). Layout
+   Switcher in BottomControls right of Record, before Projects (VideoLibrary). Yellow AE/AF LOCK badge
+   (AeAfLockBadge) at viewfinder top; tap-and-hold toggles. TimeFormat.storageDuration → "20h 23 min".
+   FullSensorGuides left defined but UNUSED (obsolete); don't call it.
 
 ## Domain Behavior Guardrails
 1. **[2026-12-01] Dual-format crop rule (ContentCam parity)**: portrait = full sensor height,

@@ -28,22 +28,40 @@ Run on a recent flagship (concurrent + 4K60 capable) AND a mid-range phone (fall
 - [ ] Pause/resume → no timestamp jump; total duration excludes paused time.
 - [ ] Timelapse 30x → short file, no audio, motion sped up.
 
-### Orientation / framing
-- [ ] Preview AND both saved files are upright when held in portrait — no tilting the phone.
-      Rotation uses SENSOR_ORIENTATION + LENS_FACING + Display.getRotation(); front is mirrored.
-      The GL transform also detects/removes any rotation the SurfaceTexture matrix already applies
-      (pre-rotating HALs), so standard AND pre-rotated devices come out upright.
+### Orientation / framing (batch 4 — was 180° upside-down on device)
+- [ ] REGRESSION: portrait preview is upright (scene-top = screen-top) for Rear AND Front — NOT
+      upside-down. The renderer reads getTransformMatrix FIRST; if the ST matrix already carries a
+      rotation (off-diagonal terms dominate) it adds NO sensor rotation on top; otherwise it applies
+      SENSOR_ORIENTATION + LENS_FACING + Display.getRotation(). Front is mirrored. Quad UVs are
+      standard 0..1 (no manual 1-v flip).
+- [ ] Recorded _P / _L MP4s play upright in the gallery AND third-party players (KEY_ROTATION = 0;
+      GL bakes the upright pixels, so no double rotation).
 - [ ] Front/Back: back and front each get independent rotation/mirror; both upright.
 - [ ] Rotate phone to landscape mid-preview → crop roles swap, files stay upright.
 - [ ] Front camera mirror toggle behaves as expected in preview and file.
-- [ ] If a phone is still sideways: Settings → Preview & video rotation (Auto/+90/+180/+270)
-      calibrates it; applies to preview AND both recordings.
-- [ ] Tap the viewfinder to focus there (tap maps through the sensor framing + output rotation).
+- [ ] If a phone is still off: Settings → Preview & video rotation (Auto/+90/+180/+270) calibrates it;
+      the offset is always added on top (baked or not), preview AND both recordings.
+- [ ] Tap the viewfinder to focus there (tap maps through the panel crop + output rotation).
 
-### Viewfinder layout
-- [ ] Single Lens: ONE full-screen viewfinder (whole upright sensor) with translucent 9:16 + 16:9
-      crop boxes; guides toggle in Settings → Viewfinder overlays → Framing guides.
-- [ ] Front/Back: side-by-side Back | Front panels (split view is only here + in review).
+### Viewfinder layout (batch 4 — ContentCam PiP/Split)
+- [ ] Layout Switcher sits right of Record (between Record and Projects) and toggles PiP ↔ Split in
+      BOTH camera modes. PiP is the default.
+- [ ] Single Lens PiP: full-screen edge-to-edge 9:16 main behind translucent bars + floating draggable
+      16:9 mini (rounded corners, subtle border, own crosshair/grid, expand/swap icon bottom-right).
+- [ ] Single Lens Split: 9:16 stacked over 16:9, centered between the bars.
+- [ ] Front/Back PiP: full-screen Rear + floating 9:16 Front mini above the bottom controls.
+- [ ] Front/Back Split: Back | Front side-by-side 9:16, centered.
+- [ ] Drag the mini around → it moves, clamped so it never covers the zoom pills / Record button.
+- [ ] Expand/swap icon promotes the mini to the main view (and vice versa); tracker follows the main.
+- [ ] Split panels never overlap the zoom pills / Record button (they live between the bars).
+
+### Camera lifecycle (batch 4 — was crashing on resume/disconnect)
+- [ ] REGRESSION: background mid-preview and return → preview resumes with NO "Camera error (3)",
+      "CameraDevice was already closed", "Camera disconnected", or "Session has been closed" toasts.
+- [ ] Navigate to Settings/Review and back → camera closes while away, re-opens on return.
+- [ ] Force a drop (open another camera app, return) → TwinTake auto-reopens on focus (needsReopen).
+- [ ] Zoom / manual / tap-focus during teardown never throw (guarded setRepeatingRequest).
+- [ ] Cold launch does not double-open the camera (resume only re-opens after a pause/drop).
 
 ### Zoom
 - [ ] Dial + pinch + presets smoothly reach 100x via CONTROL_ZOOM_RATIO (SCALER_CROP_REGION on <API30).
@@ -65,7 +83,8 @@ Run on a recent flagship (concurrent + 4K60 capable) AND a mid-range phone (fall
 - [ ] Each dial visibly changes the image in real time (AE comp / WB gains / ISO / shutter via the
       Camera2 repeating request; blur via the shader). Reset all restores auto.
 - [ ] Temp/Tint disabled with a note without MANUAL_POST_PROCESSING; ISO/Shutter without MANUAL_SENSOR.
-- [ ] Tap to focus; long-press locks AE/AF (banner shows), long-press releases.
+- [ ] Tap to focus; tap-and-hold locks AE/AF (yellow "AE/AF LOCK" badge at viewfinder top), hold again
+      to release.
 
 ### Concurrent Front/Back
 - [ ] On a supporting device: two upright 9:16 files (Back `_P` + Front `_L`), HD/30 forced,
@@ -75,10 +94,11 @@ Run on a recent flagship (concurrent + 4K60 capable) AND a mid-range phone (fall
 
 ### HUD / thermal / storage
 - [ ] RES/FPS pill + format drawer; unsupported options disabled with reasons.
-- [ ] Storage estimate updates with format changes; matches free space ballpark.
+- [ ] Remaining-time estimate ("20h 23 min") floats above the bottom bar; updates with format changes;
+      matches free space ballpark. In PiP it overlays the full-screen preview without shrinking it.
 - [ ] Audio meter pulses red on clipping (shout test).
-- [ ] Thermal: NO banner on cold launch or at NONE/LIGHT/MODERATE. Banner only at SEVERE; quality
-      downgrades at CRITICAL; EMERGENCY while recording → safe-stop with finalized files.
+- [ ] Thermal: NO banner on cold launch (8s grace) or at NONE/LIGHT/MODERATE. Banner only at SEVERE;
+      quality downgrades at CRITICAL; EMERGENCY while recording → safe-stop with finalized files.
 
 ### Review / trim / export
 - [ ] Auto-review opens side-by-side; synced scrubber; play/pause both.
