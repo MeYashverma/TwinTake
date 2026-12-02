@@ -305,15 +305,23 @@ class RenderThread {
         // pixels at 30x-100x, so a literal 1/zoom box is invisible. Instead draw a clearly visible box
         // that still shrinks as zoom rises (1/sqrt(zoom) with a generous floor), so the user can always
         // see where the zoomed frame is pointing within the wide view.
+        // True proportional zoom region (1/zoom) with a visibility floor, so the rectangle shrinks as
+        // zoom rises yet stays legible at 50x-100x (outline + crosshair below carry the contrast).
         val zoom = 1f / p.trackerZoomFraction.coerceAtLeast(0.001f)
-        val frac = (0.6f / kotlin.math.sqrt(zoom)).coerceIn(0.07f, 0.40f)
-        val boxW = (bw * frac).toInt().coerceAtLeast(20)
-        val boxH = (bh * frac).toInt().coerceAtLeast(20)
+        val frac = com.twintake.camera.domain.ZoomModel.trackerFraction(zoom)
+        val boxW = (bw * frac).toInt().coerceAtLeast(12)
+        val boxH = (bh * frac).toInt().coerceAtLeast(12)
         val bx = x + (bw - boxW) / 2
         val by = y + (bh - boxH) / 2
         val t = (bw * 0.018f).toInt().coerceIn(3, 5)
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        // Dark halo just outside the yellow frame so the rectangle reads on BOTH bright and dark scenes.
+        val o = t
+        solidRect(prog, bx - o, by + boxH, boxW + 2 * o, o, 0f, 0f, 0f, 0.6f)
+        solidRect(prog, bx - o, by - o, boxW + 2 * o, o, 0f, 0f, 0f, 0.6f)
+        solidRect(prog, bx - o, by - o, o, boxH + 2 * o, 0f, 0f, 0f, 0.6f)
+        solidRect(prog, bx + boxW, by - o, o, boxH + 2 * o, 0f, 0f, 0f, 0.6f)
         // Bright yellow frame (full alpha for a crisp, high-contrast edge).
         solidRect(prog, bx, by + boxH - t, boxW, t, 1f, 0.95f, 0.20f, 1f)   // top
         solidRect(prog, bx, by, boxW, t, 1f, 0.95f, 0.20f, 1f)               // bottom

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -66,6 +67,7 @@ import com.twintake.camera.ui.camera.components.TeleprompterOverlay
 import com.twintake.camera.ui.camera.components.TeleprompterSheet
 import com.twintake.camera.ui.camera.components.TopBar
 import com.twintake.camera.ui.camera.components.ZoomBar
+import com.twintake.camera.ui.camera.components.ZoomTrackerFrame
 import com.twintake.camera.ui.components.Banner
 import com.twintake.camera.ui.components.HudPill
 import com.twintake.camera.ui.theme.CameraBlack
@@ -121,7 +123,7 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
             // Persistent preview surfaces, positioned by layout. Always composed -> no black frames.
             PreviewStage(state, viewModel, stage, screenW, screenH, frontBack, pip)
 
-            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            Column(Modifier.fillMaxSize().displayCutoutPadding().statusBarsPadding().navigationBarsPadding()) {
                 TopBar(
                     state = state,
                     onFormatDrawer = viewModel::toggleFormatDrawer,
@@ -278,6 +280,7 @@ private fun PreviewSurface(
         PreviewSurfaceView(slotA, viewModel, Modifier.fillMaxSize(), mediaOverlay)
         PreviewGuides(rollDeg = rollDeg, showGrid = showGrid, showCrosshair = showCrosshair, showLevel = showLevel, modifier = Modifier.fillMaxSize())
         if (slotA) FocusRing(state.focusTap, Modifier.fillMaxSize())
+        if (slotA && state.showPipTracker) ZoomTrackerFrame(state.sensorW, state.sensorH, Modifier.fillMaxSize())
         PreviewFrame(recording = state.isRecording, corner = corner, modifier = Modifier.fillMaxSize())
         if (gestures) {
             Box(

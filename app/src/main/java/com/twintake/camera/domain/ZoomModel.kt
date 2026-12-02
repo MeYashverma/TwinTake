@@ -56,6 +56,15 @@ object ZoomModel {
         PRESETS.filter { it >= range.min && it <= range.max }
 
     fun showPipTracker(total: Float): Boolean = total >= PIP_TRACKER_THRESHOLD
+
+    /**
+     * Size of the yellow tracking rectangle as a fraction of the wide mini-viewfinder, equal to the
+     * TRUE zoomed region (1/zoom) so it shrinks proportionally as zoom rises. A small floor keeps it
+     * visible at 50x-100x (where 1/zoom would be a couple of pixels); a ceiling keeps it sane near the
+     * 15x threshold. High-contrast outline + crosshair in the renderer keep it legible at the floor.
+     */
+    fun trackerFraction(total: Float): Float =
+        (1f / total.coerceAtLeast(1f)).coerceIn(0.02f, 0.5f)
     fun zoomLockActive(total: Float, enabled: Boolean): Boolean =
         enabled && total >= ZOOM_LOCK_THRESHOLD
     fun sharpenStrength(total: Float): Float = when {
