@@ -206,6 +206,18 @@ on the GL thread) + `updateTexImage()` running with a destroyed preview window s
    Shrinks with zoom but always visible. drawTracker.
 - **Don't reintroduce**: aspect-from-rotation/coverUvScale as the 16:9 crop mechanism; literal 1/zoom reticle.
 
+## Iteration 10 — wider 16:9 FOV + larger Split top (2026-12-01), CI 46844284642, 95 tests, commit 86c0c21
+Proportions confirmed fixed (batch 9 viewport-clip). Framing tweaks only:
+1. **Wider 16:9**: drawLandscapeCrop now renders FULL sensor frame upright (wide horizontal FOV, more
+   left/right, ContentCam) instead of portraitCrop. Same viewport-clip: virtual viewport aspect =
+   screenAspect(FULL, sensorW, sensorH, aspectRot) (reliable — 9:16 main confirms rotation). General cover:
+   if fullAspect<windowAspect -> vw=win.width,vh=vw/fullAspect (crop top/bottom); else vh=win.height,
+   vw=vh*fullAspect (crop left/right); center vx/vy; GL clips. Undistorted, wider FOV. 9:16 keeps tall
+   framing. WYSIWYG encoder. EIS inset still reserves ~12% edge.
+2. **Split top larger**: stackedGeo = full-width 16:9 bottom (botCap=availH*0.38) + 9:16 top fills ALL
+   remaining height (topH=availH-botH, topW=topH*9/16 clamp stageW). Taller top, no empty space.
+- **Don't reintroduce**: cropping 16:9 from inside the 9:16 width (zoomed-in look); top=0.60 fixed fraction.
+
 ## Domain Behavior Guardrails
 1. **[2026-12-01] Dual-format crop rule (ContentCam parity)**: portrait = full sensor height,
    width=height×9/16; landscape = full sensor width, height=width×9/16. Neither is a crop of the
