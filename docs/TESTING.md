@@ -2,14 +2,15 @@
 
 ## Automated (run on every push via `.github/workflows/build.yml`)
 - `:app:assembleDebug` — full Compose + Camera2 + GL + MediaCodec compile, APK artifact.
-- `:app:testDebugUnitTest` — 149 domain tests (crop geometry + center-crop aspect + exact UV cover-fit,
+- `:app:testDebugUnitTest` — 153 domain tests (crop geometry + center-crop aspect + exact UV cover-fit,
   zoom split, format fallbacks, bitrates/storage, white balance, EIS clamp + rate-independent damping,
   manual mapping, filenames, trim, time formatting, orientation + effective aspect rotation,
-  guide-map real-crop + tap mapping, start-sync origin anchor, gravity level, PiP bounds, Front/Back aspects).
+  guide-map real-crop + tap mapping + crop-pan clamp, start-sync origin anchor, gravity level, PiP
+  bounds, Front/Back aspects).
 
 ## Local sandbox verification (this environment)
 - Domain logic compiled + executed with a JDK (PyPI `jdk4py`) + Kotlin compiler (embedded in the
-  Kotlin Jupyter wheel) against a JUnit-compatible harness: **149/149 pass**.
+  Kotlin Jupyter wheel) against a JUnit-compatible harness: **153/153 pass**.
 - Framework code (`camera/`, `gl/`, `record/`, `data/TakeRepository`) compile-checked against AOSP
   `android.jar` (API 35). Caught + fixed a real API-name bug (`LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION`).
 - Compose UI cannot compile locally (androidx artifacts unreachable); CI is authoritative for it.
@@ -253,6 +254,58 @@ Run on a recent flagship (concurrent + 4K60 capable) AND a mid-range phone (fall
 - [ ] Mic audio + A/V sync, both audio tracks, manual responsiveness + slider direction, manual focus,
       mirror preview, 4K UI responsiveness, zoom controls, PiP/Split switching, lifecycle, orientation,
       finalization — all still work. Recording and playback audio remain independent.
+
+## Iteration 16 device checklist (all [needs device] — no device in this sandbox)
+
+> Iteration 16 re-investigates the 4K opening from scratch (does NOT trust the Iter-15 PTS-offset
+> hypothesis), rebuilds the zoom guide map as a dedicated floating GL window, and fixes the black
+> rounded corners at the GL/composition level. **Green CI (153 tests) is NOT acceptance** — every
+> item below must pass on a physical phone before Iteration 16 is declared complete.
+
+### P1 4K recording opening (capture `adb logcat -s TwinTakeRec`)
+- [ ] **Moving-object start test:** point at a moving object (a person walking, a clock's second hand,
+      a swinging pendulum) and press Record IMMEDIATELY. Play the file frame-by-frame: motion must be
+      continuous from frame 1 — no fast-forward, no skipped opening, no freeze then jump.
+- [ ] Record **1080p30 vs 4K30** (and 1080p60 / 4K60 if supported), 10 s each. `ffprobe` the first 5 s,
+      the middle, and the last 5 s. Compare actual vs expected frame count (10 s @30 fps ≈ 300). Report
+      genuine drops; do NOT accept a shortened take that hides a lost opening.
+- [ ] Logs to read and record in the audit:
+      `REC start …` (config + startNs), `first video frame delayMs=…` (record-button → first encodable
+      frame; should be ≈1 frame period, NOT seconds), `v#1..90 … dUs=…` + `first90 intervals … irregular=…`,
+      `encoder first out … sinceDrainMs=…` (warmup), `first video ptsUs=… (origin shift)`,
+      `audio start …` + `first audio ptsUs=…`, `muxer.stop … audioLeadDrops=…`,
+      `REC stop durationMs=… videoFrames=… expected~… glConsumed=… glDropped=…`.
+- [ ] **Acceptance:** `first video frame delayMs` small, `glDropped` ≈ 0 over the take, `videoFrames` ≈
+      `expected`, `audioLeadDrops` ≈ 0 (no silent trimming of a real opening), A/V in sync, correct
+      duration. If drops persist at 4K, record the numbers — the fix is NOT proven and must be revisited.
+- [ ] Confirm the low-latency encoder keys did not regress 1080p quality/sync or audio.
+
+### P2 zoom guide map (rebuilt)
+- [ ] At ≥15× a compact rounded floating **wide overview** appears (default upper-left), large enough
+      to recognize landmarks, with a **prominent yellow rectangle** (dark outline) + small center target.
+      No dominating grid, no black corners.
+- [ ] The yellow rectangle **shrinks/expands with zoom** and **moves with the real crop**: pan/tilt the
+      phone — the scene moves under the rectangle (the rectangle reflects the actual framing, NOT an
+      invented gyro offset). Verify at 30/50/100× the rectangle stays aligned with what the main view shows.
+- [ ] The overview is genuinely WIDE (the whole scene), not the zoomed crop. Rotate portrait↔landscape
+      and switch cameras: overview + rectangle stay correct; the map hides in Front/Back.
+- [ ] **Tap the overview** on a landmark: the digital crop recenters there (animated, WYSIWYG — the
+      recorded crop matches). **Drag** the map to reposition; **double-tap** resets; **expand icon**
+      enlarges. The map never covers the zoom bar/Record and never overlaps the PiP mini by default.
+- [ ] No recording drops / encoder latency / session restarts when the map appears, expands, or is tapped.
+
+### P3 black corners (GL rounding)
+- [ ] **Single Lens + Front/Back × PiP + Split × 9:16/16:9 × portrait/landscape × resized PiP:** every
+      rounded floating window's corners reveal the **main feed**, never black wedges/rectangles.
+      Specifically re-test the two failing screenshots: 38× HD60 PiP, and 4K30 1× 16:9 mini.
+- [ ] No black frames on camera switch, layout toggle, resize, or during recording. Confirm the main
+      SurfaceView stays low-latency (the mini/map are TextureViews; measure any added latency).
+
+### P4 interface / regression
+- [ ] Map not obscured by PiP; consistent clipping; yellow rect visible at extreme zoom; maximum main
+      viewfinder space; sane orientation layouts; no decorative grid/blur/glass added.
+- [ ] Mic audio + A/V sync, manual controls, autofocus, dual-output, mirror preview, zoom, PiP/Split,
+      lifecycle, orientation, finalization — all still work (no regressions from the GL/encoder changes).
 
 ## Known limits to confirm are graceful (not crashes)
 - MP4 after process crash → orphaned pending items cleaned on next launch (no corrupt gallery file).

@@ -27,7 +27,7 @@ Kotlin · Jetpack Compose (Material 3, dark-first) · Camera2 · OpenGL ES · Me
 Requires Android SDK 35 + JDK 17 (standard Android toolchain):
 ```bash
 ./gradlew :app:assembleDebug        # APK at app/build/outputs/apk/debug/
-./gradlew :app:testDebugUnitTest    # 149 domain unit tests
+./gradlew :app:testDebugUnitTest    # 153 domain unit tests
 ```
 CI (`.github/workflows/build.yml`) builds the APK and runs tests on every push, uploading both as
 artifacts. minSdk 29 (Android 10), targetSdk 35.

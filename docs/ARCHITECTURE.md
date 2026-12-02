@@ -133,11 +133,15 @@ Camera2 (front, concurrent mode) ──SurfaceTexture(OES)─┤
   `focusProgress`; `FocusMapping.diopters` maps near(0)→far(1) onto [minFocusDistance..0]; applied in
   `CameraEngine.applyManual` via `CONTROL_AF_MODE_OFF` + `LENS_FOCUS_DISTANCE`. AF↔MF only rebuilds the
   repeating request (no session restart). Tap-to-focus shows a transient Compose `FocusRing`.
-- **Zoom guide map (Iter15)**: `GuideMap.effectiveCrop` derives the yellow rect from the REAL sampler
-  chain (guard inset, digital zoom, EIS warp, roll AABB, cover-clip + overscan, overview cover-fit), so
-  it shrinks with zoom and moves with actual framing. The wide overview is genuine (hardware pinned at
-  min while the map is active; digital zoom on the same texture). GL draws rect + dark halo + crosshair;
-  `ZoomTrackerFrame` (Compose) rounds the inset corners. The old centered `ZoomModel.trackerRect` was removed.
+- **Zoom guide map (Iter16 rebuild)**: a dedicated floating GL window (`previewC` /
+  `RenderThread.drawGuideMap` / `CameraScreen.GuideMapWindow`, a third `TextureView`), NOT an inset in
+  the main view. `GuideMap.effectiveCrop` derives the yellow rect from the REAL sampler chain (guard
+  inset, digital zoom, EIS warp + intentional pan, roll AABB, cover-clip + overscan, overview
+  cover-fit), so it shrinks with zoom and moves with actual framing. The wide overview is genuine
+  (hardware pinned at min while active; digital zoom on the same texture) and the window is sized to the
+  upright full-feed aspect (`guideMapAspect`) so the whole scene shows. Tap-to-recenter pans the digital
+  crop (`GuideMap.maxPan/clampPan`, WYSIWYG); drag/expand/reset. Bold yellow rect + dark outline + small
+  center marker, no grid. The old in-main `drawTracker` and `ZoomTrackerFrame` overlay were removed.
 - **Recording safety**: start blocked while STOPPING; automatic clean stop+save when estimated remaining
   storage <= 5s (non-timelapse).
 
@@ -153,9 +157,10 @@ Camera2 (front, concurrent mode) ──SurfaceTexture(OES)─┤
 - **Level (`domain/LevelMath.kt`)**: gravity-projection roll from the rotation matrix (no gimbal lock),
   display-rotation remap, angle-wrapping low-pass; published via `EisWarp.levelRollDeg`/`levelValid`,
   independent of the EIS warp. Numeric readout in `PreviewGuides`.
-- **Preview clipping**: slot B (PiP mini / second Split panel) is a `TextureView` with a rounded
-  `clipToOutline` (true content clipping); slot A stays a `SurfaceView`. `PreviewFrame.fillCorners`
-  distinguishes them.
+- **Preview clipping**: slot B (PiP mini / second Split panel) is a `TextureView`; slot A stays a
+  `SurfaceView`. `PreviewFrame.fillCorners` distinguishes them. **(Iter16: the rounded clipping moved
+  from `clipToOutline` into GL — see Iteration 16 additions; `clipToOutline` over an opaque-black clear
+  was the black-corner cause.)**
 - **Resizable PiP (`domain/PipMath.kt`)**: pinch-resize + drag (one transform detector), double-tap
   reset; `pipScale`/`pipOffsetX/Y` in `CameraUiState` persist across mode/orientation; bounded + clamped.
 - **Independent Front/Back aspects (`domain/FrontBackAspect.kt`)**: per-camera PREVIEW aspect in PiP +
@@ -164,3 +169,21 @@ Camera2 (front, concurrent mode) ──SurfaceTexture(OES)─┤
   sizes; AE FPS range locked; `FormatSelection` downgrades honestly.
 - **Playback lifecycle**: `ReviewViewModel.pausePlayback`/`stopAndRelease` + `ReviewScreen` lifecycle
   observer release players on leave; secondary player muted (single audible stream).
+
+## Iteration 16 additions (2026-12-02)
+
+- **4K opening (`record/VideoEncoder.kt`, `gl/RenderThread.kt`)**: low-latency encoder keys
+  (`KEY_PRIORITY=0`, `KEY_LATENCY=1`, `KEY_MAX_B_FRAMES=0`, `KEY_LOW_LATENCY=1` API30+) reduce first-
+  keyframe warm-up backpressure; `scheduleDraw` coalesces camera bursts into one pending GL draw
+  (consumes the latest frame). Comprehensive `TwinTakeRec` diagnostics report first-frame delay,
+  first-90 intervals, GL sensor-gap drops, encoder warm-up, muxer origin shift / audio lead trim, and a
+  stop summary (duration vs expected frames + genuine drops). The Iter-15 `PtsAnchor` is kept as a ~0-shift
+  sync safety-net, not a fix for lost frames. **[needs device]** for acceptance.
+- **Guide map window (`gl/RenderThread.drawGuideMap`, `ui/camera/CameraScreen.GuideMapWindow`)**: third
+  floating `TextureView` (`previewC`), wide overview + bold yellow rect from `GuideMap.effectiveCrop`;
+  tap-to-recenter (`GuideMap.maxPan/clampPan`, WYSIWYG pan in `RenderParams.panX/panY`), drag/expand/reset;
+  sized to `guideMapAspect`. Separate from Front/Back PiP; drawn only ≥15× Single Lens.
+- **True rounded clipping (`gl/Shaders.kt`)**: window-space rounded-rect SDF (`gl_FragCoord` +
+  `uResolution` + pixel radius) with a transparent clear for floating windows → alpha-0 corners reveal
+  the main `SurfaceView`. `clipToOutline` removed from the mini; `setOverlayRadii` keeps GL radius ==
+  Compose border; Split panels square. `drawSolid` resets `uRounded` so overlays aren't SDF-clipped.

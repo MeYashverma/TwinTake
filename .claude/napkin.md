@@ -326,6 +326,42 @@ Confirmed root causes + fixes (commits 6004626, 09f2dcc, 58398f6, +reliability/d
   P3 before/after is schematic. TextureView mini latency + level remap sign need device confirm. commits 5cb5de8,
   9652eb7, 19ec546, +docs. 149 tests (+GuideMap/StartSync/LevelMath/PipMath/FrontBackAspect, -ZoomTrackerRect).
 
+## Iteration 16 — 4K opening + guide-map rebuild + true rounded clipping (2026-12-02), PR#2 open, 153 local tests
+1. **P1 4K opening RE-INVESTIGATED (Iter-15 PTS hypothesis NOT trusted)**: real cause = 4K first-keyframe
+   warmup fills encoder input BufferQueue -> eglSwapBuffers BLOCKS GL thread -> updateTexImage latches latest,
+   intermediate camera frames DROPPED -> opening genuinely lost; Iter-15 PtsAnchor relabels late start to 0 +
+   trims audio lead = HIDES the loss. Fix: VideoEncoder low-latency keys (KEY_PRIORITY=0, KEY_LATENCY=1,
+   KEY_MAX_B_FRAMES=0, KEY_LOW_LATENCY=1 API30+ runCatching) + RenderThread.scheduleDraw coalescing (AtomicBoolean,
+   one pending draw consumes latest; no-op at 1080p). PtsAnchor kept as ~0-shift safety net but origin shift +
+   audioLeadDrops LOGGED. Diagnostics TwinTakeRec: REC start config/startNs, first video frame delayMs, first90
+   intervals min/max/avg/irregular, GL sensor-gap drop counts, encoder first out sinceDrainMs, audio start/first
+   pts, REC stop durationMs/videoFrames/expected~/glConsumed/glDropped. STILL [needs device]; not claimed fixed.
+2. **P2 guide map REBUILT as dedicated floating GL window** (rejected 3x: Iter13 centered box, Iter14 fake gyro,
+   Iter15 correct math but faint/grid/in-main inset). New previewC WindowSurface + RenderThread.drawGuideMap +
+   CameraScreen.GuideMapWindow (3rd TextureView). Wide overview genuine (hw=min, digital on same texture); window
+   sized to upright full-feed aspect (guideMapAspect from sensor+effective rotation) so cover-fit no-op = whole
+   scene. Yellow rect from GuideMap.effectiveCrop (same sampler chain incl pan), bold 1.0/0.92/0.10 + dark outline,
+   12% visibility floor, small center marker, NO grid. Removed in-main drawTracker + ZoomTrackerFrame overlay.
+3. **P2 tap-to-recenter**: tapGuideMap(fx,fy) -> pan=(fx-0.5,0.5-fy) upright (linear because map aspect==full
+   aspect), clamped GuideMap.maxPan(zoom)=0.5-0.5/zoom-0.10 (crop edge never passes guarded 0.9 edge -> no black).
+   animatePan smoothstep 12 steps. Pan applied in drawCoverClip via shaderRot rotation added to EIS warp -> WYSIWYG
+   (preview+encoders). Only while trackerOn; auto-resets on zoom-out/camera switch. dragGuide/toggleGuideExpanded/
+   resetGuide; default upper-left clear of PiP middle-right + zoom bar. RenderParams.panX/panY/fps added.
+4. **P3 black corners ROOT CAUSE**: mini TextureView clipToOutline over OPAQUE-black GL clear (0,0,0,1) -> clipped
+   corners = opaque black wedges; main SurfaceView is BELOW window so corners must be alpha-0 to reveal it. Fix:
+   FrameProgram rounded SDF rewritten WINDOW-SPACE (gl_FragCoord + uResolution + uRadius px -> circular any aspect,
+   independent of cover viewport overflow); floating windows (previewB mini, previewC map) clear TRANSPARENT (0,0,0,0)
+   + rounded=true -> discarded corners alpha-0 -> reveal main SurfaceView. Removed clipToOutline from mini;
+   drawSolid resets uRounded=0 (rect not SDF-clipped). setOverlayRadii(miniPx,mapPx) keeps GL radius == Compose border.
+   Split panels square (radius 0, opaque). drawFront also supports rounded (front mini).
+5. **P4 interface**: map upper-left, no grid/blur/glass, never covers zoom bar/Record, separate from Front/Back PiP
+   (hidden when frontBack). Main stays SurfaceView (low latency); only mini+map TextureViews. Map drawn only >=15x
+   Single Lens (GPU saved); no per-frame allocations; no new stream/session restart.
+- Constraints: no new deps/streams; PR#2 open (no merge/release). NO device: ALL hardware claims [needs device];
+  P1 before/after SCHEMATIC; green CI (153) is NOT acceptance. commits 7e8127d +docs. CI 46893824266 SUCCESS
+  (assembleDebug+testDebugUnitTest pipefail, compile-errors step skipped). 153 tests (+4 GuideMap pan-clamp).
+  Device checklist in TESTING.md "Iteration 16" is mandatory for completion.
+
 ## Domain Behavior Guardrails
 1. **[2026-12-01] Dual-format crop rule (ContentCam parity)**: portrait = full sensor height,
    width=height×9/16; landscape = full sensor width, height=width×9/16. Neither is a crop of the
@@ -346,6 +382,10 @@ Confirmed root causes + fixes (commits 6004626, 09f2dcc, 58398f6, +reliability/d
    **[Iter15] The GL clock advances only when an encoder window is valid; the Muxer re-anchors the
    origin to the FIRST WRITTEN video sample (PtsAnchor) and shifts video+audio by that constant
    (never stretch). Keep `domain/StartSync.kt` pure + tested; do not discard real motion to hide startup.**
+   **[Iter16] The PTS anchor is a sync safety-net, NOT a fix for lost opening frames. The real 4K cause
+   is encoder warm-up backpressure dropping frames; reduce it (low-latency keys + GL coalescing) and
+   REPORT genuine drops (first-frame delayMs, glDropped, audioLeadDrops, duration vs expected). Never
+   claim 4K fixed without device logs showing a prompt first frame + ~0 drops.**
 
 ## Architecture Conventions
 1. **[2026-12-01] Single `:app` module, manual DI (`AppContainer`), no Hilt/nav/ExoPlayer.**
