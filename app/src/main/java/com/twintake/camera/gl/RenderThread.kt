@@ -36,6 +36,10 @@ class RenderThread {
     // Iter20: one-shot encode-geometry diagnostic (stream dims, rotation, upright aspect, encoder px)
     // so a device log can confirm the recording is full-res and undistorted without guessing.
     private var encGeomLogged = false
+    // Iteration 24 fix: log the cover geometry whenever the upright rotation changes, so a device log
+    // can confirm the preview/encoder rotation tracks the display and the viewport aspect matches the
+    // upright content (no squeeze). Tag TwinTakeOrient.
+    private var lastCoverRotLogged = -1
 
     private var backTex = 0
     private var backSt: SurfaceTexture? = null
@@ -402,6 +406,14 @@ class RenderThread {
         val vx = (win.width - vw) / 2
         val vy = (win.height - vh) / 2
         GLES20.glViewport(vx, vy, vw, vh)
+        if (p.rotationPortrait != lastCoverRotLogged) {
+            lastCoverRotLogged = p.rotationPortrait
+            android.util.Log.i(
+                "TwinTakeOrient",
+                "cover rot=${p.rotationPortrait} aspectRot=$aspectRot fullAspect=$fullAspect " +
+                    "win=${win.width}x${win.height} viewport=${vw}x${vh} roll=${p.rollDeg} baked=$baked",
+            )
+        }
         // Full frame, same rotation/zoom/EIS (uvScale defaults to 1): the virtual viewport already matches
         // the content aspect, so neither view can be stretched or squeezed. guardInset also hides the
         // sensor's border columns/rows so the 16:9 mini fills its rounded box edge-to-edge.

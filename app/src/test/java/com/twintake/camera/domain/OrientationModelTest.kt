@@ -5,12 +5,28 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Iteration 24 (P2/P3): the camera orientation model is GRAVITY-REFERENCED via the accelerometer
- * quarterTurns — the single source of physical device rotation. The display rotation is NOT added on top
- * (when the UI is unlocked both track the same rotation; summing double-rotates). These tests lock the
- * sensor->display mapping for portrait, both landscapes, upside-down, front and rear, and the level remap.
+ * Iteration 24 (P2/P3, rotation fix): the camera orientation model uses a SINGLE rotation source fed into
+ * quarterTurns. Because the UI now rotates with the device (fullSensor), the authoritative source for the
+ * PREVIEW is the DISPLAY rotation (Surface.ROTATION_0..3), which always matches the screen; the gravity
+ * accelerometer is a fallback. The source is never ADDED to itself (display + gravity would double-rotate).
+ * These tests lock the sensor->display mapping for portrait, both landscapes, upside-down, front and rear,
+ * and the level remap.
  */
 class OrientationModelTest {
+
+    // The rotation fix: the DISPLAY rotation (0..3) is used directly as quarterTurns, so the preview is
+    // upright on the rotating screen in every orientation. This is the canonical Camera2 preview mapping.
+    @Test
+    fun displayRotationDrivesPreviewUpright() {
+        // Surface.ROTATION_0 (portrait): rear 90 -> 90° applied.
+        assertEquals(90, CropGeometry.outputRotation(90, front = false, quarterTurns = 0, displayRotationDeg = 0))
+        // Surface.ROTATION_90 (landscape, one direction): -> 0° (sensor already upright in the wide buffer).
+        assertEquals(0, CropGeometry.outputRotation(90, front = false, quarterTurns = 1, displayRotationDeg = 0))
+        // Surface.ROTATION_180 (upside-down): -> 270°.
+        assertEquals(270, CropGeometry.outputRotation(90, front = false, quarterTurns = 2, displayRotationDeg = 0))
+        // Surface.ROTATION_270 (landscape, other direction): -> 180°. Both landscapes upright, no squeeze.
+        assertEquals(180, CropGeometry.outputRotation(90, front = false, quarterTurns = 3, displayRotationDeg = 0))
+    }
 
     // Rear sensor mounted at 90° (typical phone). Gravity-referenced upright rotation per quarter-turn.
     @Test

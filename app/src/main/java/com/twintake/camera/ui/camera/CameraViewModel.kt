@@ -2,6 +2,8 @@ package com.twintake.camera.ui.camera
 
 import android.app.Application
 import android.content.Context
+import android.hardware.display.DisplayManager
+import android.view.Display
 import android.view.OrientationEventListener
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -77,9 +79,42 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     private var recorder: DualRecorder? = null
     private var orientationListener: OrientationEventListener? = null
 
-    // Orientation is gravity-referenced via the accelerometer quarterTurns (Iteration 24 A3). The display
-    // rotation is intentionally NOT read for the camera math: when the UI is unlocked it tracks the same
-    // physical rotation as quarterTurns, and adding both would double-rotate the preview/photo.
+    // Orientation (Iteration 24, fixed): the PREVIEW is drawn on a screen that now rotates with the
+    // device (fullSensor), so the authoritative "upright on screen" reference is the DISPLAY rotation —
+    // the canonical Camera2 preview source. The gravity accelerometer (quarterTurns) is kept as a
+    // fallback, but it can lag, sit in the hysteresis band, or stall, which mis-rotated the preview
+    // relative to the screen. We use ONE rotation source (display turns) — never display + gravity added
+    // (that would double-rotate). displayTurns == Surface.ROTATION_0..3 == the gravity bucket when the UI
+    // follows the device, so portrait is unchanged and landscape is correct in BOTH directions.
+    @Volatile private var displayTurns = 0
+    private var displayListener: DisplayManager.DisplayListener? = null
+
+    /** Read the current display rotation as quarter turns (0..3). This is the screen's actual orientation. */
+    private fun readDisplayTurns(): Int {
+        val dm = getApplication<Application>().getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return displayTurns
+        val display = dm.getDisplay(Display.DEFAULT_DISPLAY) ?: return displayTurns
+        return display.rotation   // Surface.ROTATION_0 / 90 / 180 / 270 -> 0 / 1 / 2 / 3
+    }
+
+    private fun setupDisplayRotation() {
+        displayTurns = readDisplayTurns()
+        val dm = getApplication<Application>().getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return
+        val listener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) {}
+            override fun onDisplayRemoved(displayId: Int) {}
+            override fun onDisplayChanged(displayId: Int) {
+                if (displayId == Display.DEFAULT_DISPLAY) {
+                    val t = readDisplayTurns()
+                    if (t != displayTurns) {
+                        android.util.Log.i("TwinTakeOrient", "display rotation -> $t (${t * 90} deg); gravity=${_state.value.quarterTurns}")
+                        displayTurns = t
+                    }
+                }
+            }
+        }
+        displayListener = listener
+        dm.registerDisplayListener(listener, android.os.Handler(android.os.Looper.getMainLooper()))
+    }
 
     private var tickerJob: Job? = null
     private var countdownJob: Job? = null
@@ -188,6 +223,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         thermalGraceUntilMs = System.currentTimeMillis() + 8_000
         thermal.start(Executors.newSingleThreadExecutor())
         setupOrientation()
+        setupDisplayRotation()
         started = true
         val s = _state.value.settings
         if (s.keepManualControls) _state.update { it.copy(manual = s.savedManual) }
@@ -527,8 +563,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         val primaryFront = s.activeFacingFront && !s.activeFrontBack
         val sensorOrientation = (if (primaryFront) caps?.front?.sensorOrientation else caps?.back?.sensorOrientation) ?: 90
-        // Gravity-referenced rotation (A3): quarterTurns only, matching the preview the user tapped.
-        val rot = (CropGeometry.outputRotation(sensorOrientation, primaryFront, s.quarterTurns, 0) + s.settings.rotationOffset) % 360
+        // Display-referenced rotation (Iteration 24 fix): matches the preview the user tapped.
+        val turns = if (displayTurns in 0..3) displayTurns else s.quarterTurns
+        val rot = (CropGeometry.outputRotation(sensorOrientation, primaryFront, turns, 0) + s.settings.rotationOffset) % 360
         val sx: Float; val sy: Float
         when (rot) {
             90 -> { sx = ny; sy = 1f - nx }
@@ -716,6 +753,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         // values are pushed to the UI StateFlow below; render.params stays @Volatile at full rate.
         tickerJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default) {
             var storageTick = 0
+            var displayPollTick = 0
             var lastZoomPushed = -1f
             var lastLevelPush = 0L
             var lastElapsed = -1L
@@ -768,12 +806,16 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 smoothWarpRoll += ((if (useSoftwareEis) warp.rollDeg else 0f) - smoothWarpRoll) * wA
                 // Reserve crop headroom only when the software warp is actually applied.
                 val eisInset = if (useSoftwareEis) EisMath.margin(s.settings.horizonLock, ZoomModel.zoomLockActive(displayZoom, s.settings.zoomLock)) else 0f
-                val turns = s.quarterTurns
-                // Gravity-referenced orientation (Iteration 24 P2/A3): the accelerometer quarterTurns is the
-                // SINGLE source of physical device rotation. The display rotation is NOT added on top — when
-                // the UI is unlocked both track the same physical rotation, so summing them double-rotates
-                // (180° in landscape). Keeping the preview gravity-upright means the scene never appears
-                // tilted during a rotation; only the UI frame turns. gyro uses the same turns for horizon lock.
+                // Display-referenced orientation (Iteration 24 fix): the screen rotates with the device, so
+                // the DISPLAY rotation is the single authoritative source for "upright on screen". Using the
+                // gravity accelerometer alone mis-rotated the preview when it lagged / sat in the hysteresis
+                // band. displayTurns tracks the actual screen orientation (both landscape directions), so the
+                // preview, encoders, level and horizon lock all stay upright. ONE source — never added to
+                // gravity (that double-rotates). Falls back to the gravity bucket only if display is unreadable.
+                // Safety net: re-read the display rotation ~2x/sec so the preview stays correct even if a
+                // device ever drops a DisplayListener callback (the reported "rotation doesn't update" bug).
+                if (displayPollTick++ % 30 == 0) displayTurns = readDisplayTurns()
+                val turns = if (displayTurns in 0..3) displayTurns else s.quarterTurns
                 gyro.quarterTurns = turns
                 val sensorOrientation = lens?.sensorOrientation ?: 90
                 val rot = CropGeometry.outputRotation(sensorOrientation, primaryFront, turns, 0)
@@ -909,9 +951,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             sensorOrientation = lens.sensorOrientation,
             front = front,
             mirrorFront = s.settings.mirrorFront,
-            quarterTurns = s.quarterTurns,
-            // Gravity-upright still (A3): quarterTurns is the single device-rotation source; the display
-            // rotation is not added (would double-rotate when the UI is unlocked). Matches the preview.
+            quarterTurns = if (displayTurns in 0..3) displayTurns else s.quarterTurns,
+            // Display-referenced upright still (Iteration 24 fix): matches the preview exactly (WYSIWYG).
+            // The display rotation is the single source; it is NOT added to gravity (would double-rotate).
             displayRotationDeg = 0,
             glScale = split.glCropScale,
             panX = if (trackerOn) GuideMap.clampPan(s.guidePanX, displayZoom) else 0f,
@@ -1057,6 +1099,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         countdownJob?.cancel()
         photoCountdownJob?.cancel()
         orientationListener?.disable()
+        displayListener?.let { l ->
+            (getApplication<Application>().getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager)?.unregisterDisplayListener(l)
+        }
         if (::thermal.isInitialized) thermal.stop()
         if (::gyro.isInitialized) gyro.stop()
         recorder?.stop()
