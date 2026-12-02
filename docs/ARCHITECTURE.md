@@ -216,3 +216,10 @@ Camera2 (front, concurrent mode) ──SurfaceTexture(OES)─┤
   wide pill; tap opens the format drawer.
 - **Compact Styles tuner (`ui/camera/components/StylesSheet.kt`)**: small pad + thin undertone slider +
   preset strip, seated low over the viewfinder.
+
+## Iteration 19 additions (2026-12-02)
+
+- **Top-bar fit (`ui/components/Hud.kt`, `TopBar.kt`)**: `HudIconButton` 48→40dp so all six actions incl.
+  Settings fit; tighter status badges. Fixes the Settings icon being pushed off-screen after Styles added.
+- **Full-app glass polish**: `liquidGlass` applied to `HudPill`, `Banner`, `FormatDrawer`, `LensModeToggle`,
+  aspect pill, `RecordingStatus`; top/bottom gradient scrims in `CameraScreen` for HUD legibility.

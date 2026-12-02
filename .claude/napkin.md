@@ -405,6 +405,17 @@ Confirmed root causes + fixes (commits 6004626, 09f2dcc, 58398f6, +reliability/d
 - Constraints: PR#2 open. NO device: 4K/FBO/ring/compact all [needs device]; green CI(168) NOT acceptance.
   commit cfc3f67 +docs. CI 46907214772 SUCCESS. No new domain tests (GL/UI only).
 
+## Iteration 19 — hidden Settings fix + full-app glass polish (2026-12-02), PR#2 open, 168 local tests
+1. **Settings hidden root cause**: top bar right cluster = six 48dp HudIconButton + left badges overflowed
+   typical width -> last icon (Settings) clipped. Fix: HudIconButton 48->40dp (icon 20dp); TopBar badges
+   tighter (gap 4, removed caret, padding 4). Net ~330-340dp fits >=360dp. If <360dp still tight -> responsive
+   icon size / overflow menu next.
+2. **Glass polish**: liquidGlass applied to HudPill, Banner, FormatDrawer, LensModeToggle, aspect pill,
+   RecordingStatus (were flat CameraSurface). CameraScreen adds top(110dp)/bottom(230dp) black gradient scrims
+   behind HUD for legibility (non-interactive, above preview below bars).
+- Constraints: PR#2 open. NO device: top-bar fit/scrim/glass [needs device]; green CI(168) NOT acceptance.
+  commit f83dc16 +docs. CI 46914205538 SUCCESS. UI-only, no new domain tests. Review/Settings screens unchanged.
+
 ## Domain Behavior Guardrails
 1. **[2026-12-01] Dual-format crop rule (ContentCam parity)**: portrait = full sensor height,
    width=height×9/16; landscape = full sensor width, height=width×9/16. Neither is a crop of the

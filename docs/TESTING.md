@@ -360,6 +360,13 @@ Run on a recent flagship (concurrent + 4K60 capable) AND a mid-range phone (fall
 - [ ] Mic/A/V sync, manual controls, AF, dual output, PiP/Split, orientation, lifecycle, finalization,
       rounded corners (no black), guide map tracking — all still work.
 
+## Iteration 19 device checklist (all [needs device])
+- [ ] **Settings icon fully visible** in the top bar alongside flash/teleprompter/timelapse/flip/styles on
+      your device width (portrait + landscape). No icon clipped; all tappable.
+- [ ] Top-bar badges (res + fps) compact; tapping opens the format drawer.
+- [ ] Glass pills/drawers/toggles readable over bright AND dark scenes; top/bottom scrims not too heavy.
+- [ ] Regression: recording, styles, zoom ring, map, PiP/Split, lifecycle all still work.
+
 ## Known limits to confirm are graceful (not crashes)
 - MP4 after process crash → orphaned pending items cleaned on next launch (no corrupt gallery file).
 - 4K60 dual-encode on weak SoCs → disabled combo with reason, never a hard failure.
