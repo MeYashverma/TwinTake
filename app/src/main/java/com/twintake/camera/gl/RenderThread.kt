@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.view.Surface
 import com.twintake.camera.domain.CropGeometry
+import com.twintake.camera.domain.EisMath
 import com.twintake.camera.domain.Orientation
 import java.util.concurrent.CountDownLatch
 
@@ -235,16 +236,26 @@ class RenderThread {
         // "Cover" virtual viewport: match the content aspect and overflow the window on the longer axis,
         // centered, so GL clips a true center crop (left/right for 9:16, top/bottom for 16:9).
         val windowAspect = win.width.toFloat() / win.height.toFloat()
-        val vw: Int
-        val vh: Int
+        var vw: Int
+        var vh: Int
         if (fullAspect < windowAspect) { vw = win.width; vh = (vw / fullAspect).toInt().coerceAtLeast(win.height) }
         else { vh = win.height; vw = (vh * fullAspect).toInt().coerceAtLeast(win.width) }
+        // Edge guard: the cover viewport overflows the window on ONE axis only, so EIS shift / horizon
+        // roll (or the sensor's optical-black border columns, which the full-width 16:9 view samples)
+        // could expose cleared black on the exact axis. Multiply BOTH axes by a uniform overscan sized
+        // to the current warp+roll so the window always stays inside the live image — no black bars or
+        // corners on any edge, while keeping true 1:1 proportions (uniform scale, aspect unchanged).
+        val guardInset = maxOf(p.eisInset, EisMath.EDGE_GUARD_INSET)
+        val overscan = EisMath.coverOverscan(p.eisDx, p.eisDy, p.rollDeg, fullAspect, guardInset)
+        vw = (vw * overscan).toInt().coerceAtLeast(win.width)
+        vh = (vh * overscan).toInt().coerceAtLeast(win.height)
         val vx = (win.width - vw) / 2
         val vy = (win.height - vh) / 2
         GLES20.glViewport(vx, vy, vw, vh)
         // Full frame, same rotation/zoom/EIS (uvScale defaults to 1): the virtual viewport already matches
-        // the content aspect, so neither view can be stretched or squeezed.
-        val tex = TexTransform.build(backMat, TexTransform.FULL, p.rotationPortrait, p.glScale, p.eisDx, p.eisDy, p.rollDeg, p.mirror, p.eisInset, p.rotationOffset)
+        // the content aspect, so neither view can be stretched or squeezed. guardInset also hides the
+        // sensor's border columns/rows so the 16:9 mini fills its rounded box edge-to-edge.
+        val tex = TexTransform.build(backMat, TexTransform.FULL, p.rotationPortrait, p.glScale, p.eisDx, p.eisDy, p.rollDeg, p.mirror, guardInset, p.rotationOffset)
         prog.draw(backTex, tex, 1f / p.sensorW, 1f / p.sensorH, p.sharpen, p.blur, false, 0f)
         if (tracker) drawTracker(prog, win, p)
         win.swap(pts)

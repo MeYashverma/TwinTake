@@ -2,6 +2,7 @@ package com.twintake.camera.domain
 
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.sin
 
 /**
  * Software EIS math. The GL renderer warps texture coordinates inside a crop margin so handheld
@@ -27,6 +28,38 @@ object EisMath {
         horizonLock || zoomLock -> HORIZON_MARGIN
         else -> BASE_MARGIN
     }
+
+    /**
+     * Base sampling inset for the cover-clip output (fraction of the frame, each side gets half).
+     * The 16:9 view samples the FULL sensor width, which on many HALs includes optical-black / dummy
+     * border columns at the edges (a solid black strip). Insetting the sampled region by this fraction
+     * hides those borders on every side and keeps EIS warps from sampling outside the active array.
+     * Small enough to preserve the wide framing; the user accepts a slight zoom for edge-to-edge video.
+     */
+    const val EDGE_GUARD_INSET = 0.10f
+
+    /**
+     * Uniform viewport overscan scale for the cover-clip output so that EIS translation / horizon roll
+     * can NEVER expose cleared black on the window's otherwise-exact axis. The cover viewport overflows
+     * the window on one axis only; this multiplies BOTH axes by (1 + 2*exposure) so the exact axis gains
+     * per-side headroom >= the current warp + roll sweep. With no warp (hardware-only stabilization) the
+     * exposure is just a 1% rounding safety, so the wide framing is essentially unchanged.
+     */
+    fun coverOverscan(dx: Float, dy: Float, rollDeg: Float, aspect: Float, inset: Float): Float {
+        val z = 1f / (1f - inset.coerceIn(0f, 0.5f))
+        val sinR = sin(abs(rollDeg) * (Math.PI.toFloat() / 180f))
+        val a = if (aspect > 0f) aspect else 1f
+        val cross = maxOf(a, 1f / a)
+        val exposure = ((abs(dx) + abs(dy)) * z + sinR * cross + 0.01f).coerceAtMost(0.35f)
+        return 1f + 2f * exposure
+    }
+
+    /**
+     * Maximum horizon/roll correction (degrees) the current crop margin can actually absorb without
+     * showing black corners. Clamping roll to this (instead of a fixed +/-15) guarantees the tilted
+     * frame still covers the window — "clamp to the edges" rather than peeking black.
+     */
+    fun rollCapacityDeg(margin: Float): Float = minOf(MAX_HORIZON_DEG, maxRotationForMargin(margin))
 
     /** Exponential low-pass. Smaller alpha = smoother (more latency). */
     fun lowPass(previous: Float, current: Float, alpha: Float): Float =

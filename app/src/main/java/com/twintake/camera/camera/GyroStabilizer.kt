@@ -162,13 +162,15 @@ class GyroStabilizer(context: Context) : SensorEventListener {
         val fov = 1.1f   // ~63 deg nominal horizontal FOV; maps angular shake to normalized texture offset
         val dx = if (enabled && rvInit) EisMath.clampOffset((smoothAz - currentAz) / fov, margin) else 0f
         val dy = if (enabled && rvInit) EisMath.clampOffset((smoothPitch - currentPitch) / fov, margin) else 0f
+        // Clamp roll to what the crop margin can actually absorb (not a fixed +/-15) so a tilted frame
+        // never exposes black corners; the cover-clip viewport overscan covers the rest.
+        val rollCap = EisMath.rollCapacityDeg(margin)
         val roll = when {
             !enabled -> 0f
             horizonLock && rotationSensor != null -> EisMath.horizonCorrection(absRollDeg, true)
             gyroInit -> Math.toDegrees((smoothRollG - rollG).toDouble()).toFloat()
-                .coerceIn(-EisMath.MAX_HORIZON_DEG, EisMath.MAX_HORIZON_DEG)
             else -> 0f
-        }
+        }.coerceIn(-rollCap, rollCap)
         warp = EisWarp(dx, dy, roll, absRollDeg)
     }
 

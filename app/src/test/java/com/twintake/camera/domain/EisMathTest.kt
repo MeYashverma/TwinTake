@@ -91,4 +91,34 @@ class EisMathTest {
         repeat(250) { vSlow = EisMath.lowPass(vSlow, 1f, aSlow) }
         assertEquals(vFast, vSlow, 0.02f)
     }
+
+    @Test
+    fun coverOverscanNearUnityWhenNoWarp() {
+        // Hardware-only stabilization (no custom warp): overscan is just the 1% rounding safety, so the
+        // wide 16:9 framing is essentially unchanged (no big zoom).
+        val g = EisMath.coverOverscan(0f, 0f, 0f, 0.75f, EisMath.EDGE_GUARD_INSET)
+        assertTrue(g in 1f..1.05f)
+    }
+
+    @Test
+    fun coverOverscanGrowsWithWarpAndRoll() {
+        val base = EisMath.coverOverscan(0f, 0f, 0f, 0.75f, 0.1f)
+        val shifted = EisMath.coverOverscan(0.06f, 0.04f, 0f, 0.75f, 0.1f)
+        val rolled = EisMath.coverOverscan(0f, 0f, 10f, 0.75f, 0.1f)
+        assertTrue(shifted > base)   // translation adds headroom on the exact axis
+        assertTrue(rolled > base)    // horizon roll adds headroom so corners never peek black
+        assertTrue(rolled <= 1.7f)   // bounded zoom
+    }
+
+    @Test
+    fun rollCapacityNeverExceedsMarginAbsorption() {
+        // A 0.20 margin absorbs ~11.3 deg, less than the nominal 15: roll must clamp to the capacity so a
+        // tilted frame still covers the window (no black corners).
+        val cap = EisMath.rollCapacityDeg(EisMath.HORIZON_MARGIN)
+        assertTrue(cap <= EisMath.MAX_HORIZON_DEG)
+        assertTrue(cap <= EisMath.maxRotationForMargin(EisMath.HORIZON_MARGIN) + 1e-3f)
+        assertTrue(cap > 0f)
+        // A generous margin can use the full nominal horizon range.
+        assertEquals(EisMath.MAX_HORIZON_DEG, EisMath.rollCapacityDeg(0.6f), 1e-3f)
+    }
 }
