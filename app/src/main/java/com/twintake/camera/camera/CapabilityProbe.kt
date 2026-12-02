@@ -282,8 +282,13 @@ object CapabilityProbe {
         val afModes = (ch.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: IntArray(0)).map { afName(it) }
         val drProfiles: List<String> = if (Build.VERSION.SDK_INT >= 33) {
             runCatching {
-                val m = ch.get(CameraCharacteristics.REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES_MAP) as? Map<*, *>
-                m?.keys?.mapNotNull { k -> (k as? Long)?.let { drName(it) } } ?: emptyList<String>()
+                // REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES_MAP is @hide in the public SDK, so resolve the
+                // key by its documented AOSP name via reflection (public API only; no privileged access).
+                val field = CameraCharacteristics::class.java.getDeclaredField("REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES_MAP")
+                @Suppress("UNCHECKED_CAST")
+                val key = field.get(null) as CameraCharacteristics.Key<Map<Long, Long>>
+                val m = ch.get(key)
+                m?.keys?.map { drName(it) } ?: emptyList<String>()
             }.getOrDefault(emptyList())
         } else emptyList()
         val zoomRange = if (Build.VERSION.SDK_INT >= 30) ch.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE) else null
