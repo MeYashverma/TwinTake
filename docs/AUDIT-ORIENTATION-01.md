@@ -121,6 +121,25 @@ gravity value, and (b) the cover geometry on every rotation change — `rot`, `a
 `w×h`, cover viewport `w×h`, `roll`, `baked`. Capture `adb logcat -s TwinTakeOrient` while rotating; the
 viewport aspect must equal `fullAspect` and `rot` must step 90→0→270→180 (rear) across the four uprights.
 
+### 2.8 Baked-ST HALs must still apply the device rotation — "Auto 90° off in landscape" (commit `8193d11`)
+**Reported on device:** still ~90° counter-clockwise off in landscape; a manual **Preview & video rotation**
+offset compensated it, but the **Auto** profile did not. **Root cause:** `Orientation.appliedRotation` returned
+**only the calibration offset** when the SurfaceTexture transform bakes the sensor rotation (`stHasBaked`),
+dropping `desired` entirely — and `desired` is what carries the device/display rotation. On a pre-rotating HAL
+(this OPPO) the buffer arrives already upright for **portrait**, so portrait looked correct, but the shader
+never applied the device rotation, leaving **landscape stuck 90° off**. A manual `rotationOffset` added a fixed
+compensation; **Auto (0)** could not, because the device rotation was being discarded.
+
+**Fix:** `appliedRotation` now takes `sensorOrientation` and, when baked, applies the **device part**
+(`desired − sensorOrientation`) instead of 0. Baked sensor + shader device-part sums back to `desired`, so the
+preview and encoders are upright in **every** orientation and **Auto works**. The non-baked path is unchanged.
+`aspectRotation` is simplified to the true total on-screen rotation (`desired + calibration`), correct for rear
+and front. `sensorOrientation` / `frontSensorOrientation` are threaded through `RenderParams` →
+`TexTransform` / `RenderThread` / ViewModel (cover, front, guide map, tap-to-focus). The invariant
+`baked sensor + shader == desired` is unit-tested for rear and front across all four uprights
+(`bakedRotationStillAppliesDeviceRotationInLandscape`). On device, the `TwinTakeOrient` `baked=true` flag
+confirms this HAL path; with the fix, Auto needs no manual offset.
+
 ---
 
 ## 3. Adaptive UI (Issue B / P4–P6)
@@ -287,5 +306,6 @@ crop are untouched — **no zoom jitter/lag reintroduced**. The 267 Iter-23 test
 | `a579d7a` | P2 upright-bucket hysteresis + P6 shared window clamp |
 | `19578a8` | Phase E — AUDIT-ORIENTATION-01 + ARCHITECTURE/PHOTO-ARCHITECTURE/TESTING/README updates |
 | `d9154d5` | Device follow-up — display-referenced preview rotation (§2.7) + `TwinTakeOrient` diagnostics |
+| `8193d11` | Device follow-up — baked-ST HALs apply device rotation; Auto fixed (§2.8) |
 
 PR **#3** remains **open** (not merged, no release, no branch deletion).
