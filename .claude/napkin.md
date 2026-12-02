@@ -192,6 +192,20 @@ on the GL thread) + `updateTexImage()` running with a destroyed preview window s
    (base 0.26->0.32, tiers up). smoothWarpDx/Dy/Roll member state in VM. levelRollDeg still raw warp.
 - **Don't reintroduce**: aspect-from-rotation prediction as the sole 16:9 fix; raw unsmoothed warp to GL.
 
+## Iteration 9 — 16:9 viewport-clip FINAL + visible reticle (2026-12-01), CI 46840382398, 94 tests, commit 5e97d8a
+1. **16:9 viewport-clip (guaranteed)**: square-grid test proved aspect-computation (batches 5/7/8) kept
+   mismatching the device (full vertical height squeezed). NEW `RenderThread.drawLandscapeCrop`: render the
+   EXACT 9:16 main content (portraitCrop + rotationPortrait + same zoom/EIS, uvScale=1) into a 9:16 VIRTUAL
+   viewport (vw=win.width, vh=vw*16/9 >= win.height, vy=(win.height-vh)/2 negative) -> GL clips to the
+   surface, leaving the center horizontal band = true top/bottom crop. Virtual viewport aspect == the
+   aspect the main provably renders squares into, so squares stay square on ANY HAL. No aspect math /
+   rotation parity / UV scale. Used for 16:9 preview mini + Split box + encoder (WYSIWYG). 16:9 now shares
+   portrait horizontal framing (narrower than old full-sensor landscape FOV) — traded for correctness.
+2. **Visible reticle 30x-100x**: literal 1/zoom box was a few px (invisible). Now frac=(0.6/sqrt(zoom))
+   .coerceIn(0.07,0.40), boxW/H >= 20px, edges 3-5px, bright yellow (1,0.95,0.2) + center crosshair.
+   Shrinks with zoom but always visible. drawTracker.
+- **Don't reintroduce**: aspect-from-rotation/coverUvScale as the 16:9 crop mechanism; literal 1/zoom reticle.
+
 ## Domain Behavior Guardrails
 1. **[2026-12-01] Dual-format crop rule (ContentCam parity)**: portrait = full sensor height,
    width=height×9/16; landscape = full sensor width, height=width×9/16. Neither is a crop of the

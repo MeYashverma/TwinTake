@@ -61,10 +61,12 @@ Run on a recent flagship (concurrent + 4K60 capable) AND a mid-range phone (fall
 - [ ] Split panels never overlap the zoom pills / Record button (they live between the bars).
 
 ### Aspect / reticle / HUD (batch 7 + batch 8 final — center-crop UV, yellow target, spacing)
-- [ ] REGRESSION (was squashed, batches 5/7/8): the 16:9 PiP mini AND the bottom 16:9 Stacked Split box
-      show a face / wall / doorway with natural 1:1 proportions — identical to the 9:16 main, a natural
-      wide horizontal center-crop, NEVER stretched. Batch 8 renders the full upright frame (same rotation
-      as the 9:16 main) and screen-space center-crops to 16:9, so it's undistorted on any HAL.
+- [ ] REGRESSION (was squashed, batches 5/7/8/9): with a SQUARE GRID, the 16:9 PiP mini AND the bottom
+      16:9 Stacked Split box show TRUE SQUARES (top/bottom cropped, never flattened) — identical
+      proportions to the 9:16 main. Batch 9 renders the 9:16 main content into a 9:16 virtual viewport
+      clipped to the 16:9 window (viewport-clip), so it cannot squash on any HAL.
+- [ ] Zoom to 30x and 100x → a clearly VISIBLE yellow framing box + center crosshair in the top-right
+      wide mini-viewfinder (≥20px, thick edges), smaller at 100x than at 30x — not a tiny invisible dot.
 - [ ] REGRESSION (was jittery): pan the camera slowly → the live preview glides smoothly with no
       frame-to-frame jitter; hand shake is absorbed; intentional pans are followed (not fought).
 - [ ] Zoom to 15x → a crisp YELLOW target rectangle appears centered in the top-right wide-feed mini;
