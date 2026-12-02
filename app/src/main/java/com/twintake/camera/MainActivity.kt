@@ -44,6 +44,7 @@ import com.twintake.camera.ui.photo.PhotoReviewScreen
 import com.twintake.camera.ui.photo.PhotoReviewViewModel
 import com.twintake.camera.ui.review.ReviewScreen
 import com.twintake.camera.ui.review.ReviewViewModel
+import com.twintake.camera.ui.settings.CameraDiagnosticsScreen
 import com.twintake.camera.ui.settings.SettingsScreen
 import com.twintake.camera.ui.settings.SettingsViewModel
 import com.twintake.camera.ui.theme.CameraBlack
@@ -69,6 +70,7 @@ private sealed interface Screen {
     data object Settings : Screen
     data class Review(val payload: ReviewPayload) : Screen
     data class PhotoReview(val payload: PhotoReviewPayload) : Screen
+    data object Diagnostics : Screen
 }
 
 @Composable
@@ -140,7 +142,8 @@ private fun TwinTakeRoot() {
                     PermissionGate(onGrant = { launcher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)) })
                 }
             }
-            is Screen.Settings -> SettingsScreen(settingsViewModel, onBack = { screen = Screen.Camera })
+            is Screen.Settings -> SettingsScreen(settingsViewModel, onBack = { screen = Screen.Camera }, onDiagnostics = { screen = Screen.Diagnostics })
+            is Screen.Diagnostics -> CameraDiagnosticsScreen(cameraViewModel.cameraDiagnosticText(), onBack = { screen = Screen.Settings })
             is Screen.Review -> ReviewScreen(reviewViewModel, s.payload, onDone = { screen = Screen.Camera })
             is Screen.PhotoReview -> PhotoReviewScreen(photoReviewViewModel, s.payload, onDone = { screen = Screen.Camera })
         }

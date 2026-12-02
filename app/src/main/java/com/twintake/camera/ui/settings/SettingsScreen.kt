@@ -34,7 +34,7 @@ import com.twintake.camera.ui.theme.RecordRed
 import com.twintake.camera.ui.theme.TwinTakeTheme
 
 @Composable
-fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
+fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit, onDiagnostics: () -> Unit = {}) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     TwinTakeTheme(themeMode = settings.theme) {
         Column(
@@ -83,6 +83,18 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
             Section("Theme")
             SelectorRow(listOf("system", "light", "dark"), settings.theme, { it.replaceFirstChar(Char::uppercase) }) { v -> viewModel.update { it.copy(theme = v) } }
             Text("Camera and review screens stay dark for a clear viewfinder.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+            Section("Developer")
+            Text(
+                "Camera diagnostics",
+                style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onDiagnostics).padding(vertical = 12.dp, horizontal = 4.dp),
+            )
+            Text(
+                "Per-camera hardware capabilities (RAW / HEIC / Ultra HDR, sensor, exposure, focus). Also saved to the app's files folder as camera-diagnostic.txt.",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

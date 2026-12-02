@@ -105,4 +105,65 @@ class PhotoFormatSelectionTest {
         assertEquals(12.192768, PhotoSize(4032, 3024).megapixels, 1e-4)
         assertEquals(4032f / 3024f, PhotoSize(4032, 3024).aspect, 1e-4f)
     }
+
+    // ---- Iteration 23: independent gates + software HEIF ----
+
+    @Test
+    fun softwareHeifIsAvailableWithoutNativeHeic() {
+        val c = caps.copy(heicSoftwareEncodable = true)   // no native heicSizes
+        assertTrue(c.heicAvailable)
+        assertTrue(c.heicIsSoftware)
+        val r = PhotoFormatSelection.resolve(PhotoResolution.MAX, PhotoFormat.HEIC, false, c)
+        assertEquals(PhotoFormat.HEIC, r.format)
+        assertTrue(r.heicSoftware)
+        assertTrue(r.notes.any { it.contains("software", ignoreCase = true) })
+    }
+
+    @Test
+    fun nativeHeicIsNotSoftware() {
+        val c = caps.copy(heicSizes = sizes, heicSoftwareEncodable = true)
+        assertTrue(c.supportsHeic)
+        assertFalse(c.heicIsSoftware)
+        val r = PhotoFormatSelection.resolve(PhotoResolution.MAX, PhotoFormat.HEIC, false, c)
+        assertEquals(PhotoFormat.HEIC, r.format)
+        assertFalse(r.heicSoftware)
+    }
+
+    @Test
+    fun formatsAreIndependent_rawFailureDoesNotDisableHeicOrHdr() {
+        // RAW unsupported, but software HEIF + native JPEG_R present: HEIC and Ultra HDR stay enabled.
+        val c = caps.copy(hasRaw = false, heicSoftwareEncodable = true, jpegRSizes = sizes)
+        val d = PhotoFormatSelection.disabledOptions(c)
+        assertTrue(d.containsKey("raw"))
+        assertFalse(d.containsKey("heic"))
+        assertFalse(d.containsKey("ultrahdr"))
+    }
+
+    @Test
+    fun formatsAreIndependent_heicFailureDoesNotDisableHdr() {
+        val c = caps.copy(heicSoftwareEncodable = false, jpegRSizes = sizes)   // no HEIC, but JPEG_R
+        val d = PhotoFormatSelection.disabledOptions(c)
+        assertTrue(d.containsKey("heic"))
+        assertFalse(d.containsKey("ultrahdr"))
+    }
+
+    @Test
+    fun formatOptionsReportAccurateStatus() {
+        val c = caps.copy(heicSoftwareEncodable = true, jpegRSizes = sizes, hasRaw = true)
+        val opts = PhotoFormatSelection.formatOptions(c)
+        assertEquals(3, opts.size)
+        assertTrue(opts.first { it.format == PhotoFormat.JPEG }.enabled)
+        val heic = opts.first { it.format == PhotoFormat.HEIC }
+        assertTrue(heic.enabled)
+        assertEquals("HEIF (software)", heic.label)
+        assertTrue(opts.first { it.format == PhotoFormat.ULTRA_HDR }.enabled)
+    }
+
+    @Test
+    fun rawResolvesWhenSupportedAndImplemented() {
+        val c = caps.copy(hasRaw = true, rawSizes = listOf(PhotoSize(8160, 6144)))
+        val r = PhotoFormatSelection.resolve(PhotoResolution.MAX, PhotoFormat.JPEG, true, c)
+        assertTrue(r.rawEnabled)
+        assertEquals(PhotoSize(8160, 6144), c.maxRaw)
+    }
 }
