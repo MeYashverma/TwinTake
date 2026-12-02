@@ -1,8 +1,13 @@
 package com.twintake.camera.ui.camera
 
+import android.graphics.Outline
+import android.graphics.SurfaceTexture
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.TextureView
+import android.view.View
+import android.view.ViewOutlineProvider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -173,6 +178,7 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
                     onLastReview = viewModel::openLastReview,
                     onLensMode = viewModel::setLensMode,
                     onToggleLayout = viewModel::toggleLayout,
+                    onCycleAspect = viewModel::cycleFrontBackAspect,
                 )
             }
 
@@ -211,16 +217,31 @@ private fun PreviewStage(
     if (stage == Rect.Zero || screenW <= 0f || screenH <= 0f) return
     val density = LocalDensity.current
     val gap = with(density) { 10.dp.toPx() }
-    var miniDrag by remember { mutableStateOf(Offset.Zero) }
-    LaunchedEffect(pip, frontBack) { miniDrag = Offset.Zero }
+    // PiP mini size/position live in the ViewModel so they persist across mode + orientation changes.
+    val miniDrag = Offset(state.pipOffsetX, state.pipOffsetY)
 
     val geoA: Geo
     val geoB: Geo
     if (pip) {
-        geoA = containGeo(screenW, screenH, 9f / 16f)                 // full-screen 9:16 main
-        geoB = miniGeo(stage, portrait = frontBack, drag = miniDrag)  // 16:9 Single / 9:16 Front mini
+        // Main = back with its assigned aspect; mini = front (Front/Back) or the 16:9 crop (Single).
+        val mainAspect = if (frontBack) state.frontBackAspect.backAspect() else 9f / 16f
+        val miniPortrait = if (frontBack) state.frontBackAspect.frontAspect() < 1f else false
+        geoA = containGeo(screenW, screenH, mainAspect)
+        geoB = miniGeo(stage, portrait = miniPortrait, drag = miniDrag, scale = state.pipScale)
     } else if (frontBack) {
-        val (a, b) = sideBySideGeo(stage, gap); geoA = a; geoB = b
+        // Independent aspects (P9): BOTH_PORTRAIT side-by-side; mixed uses the 9:16-over-16:9 stack,
+        // swapping which slot is the wide panel so each camera gets its assigned aspect.
+        when (state.frontBackAspect) {
+            com.twintake.camera.domain.FrontBackAspect.BOTH_PORTRAIT -> {
+                val (a, b) = sideBySideGeo(stage, gap); geoA = a; geoB = b
+            }
+            com.twintake.camera.domain.FrontBackAspect.FRONT_WIDE -> {
+                val (a, b) = stackedGeo(stage, gap); geoA = a; geoB = b   // back 9:16 top, front 16:9 bottom
+            }
+            com.twintake.camera.domain.FrontBackAspect.BACK_WIDE -> {
+                val (b, a) = stackedGeo(stage, gap); geoA = a; geoB = b   // back 16:9 bottom, front 9:16 top
+            }
+        }
     } else {
         val (a, b) = stackedGeo(stage, gap); geoA = a; geoB = b
     }
@@ -239,12 +260,17 @@ private fun PreviewStage(
         mediaOverlay = true, corner = 16.dp,
         rollDeg = 0f, showGrid = state.settings.overlayGrid, showCrosshair = true, showLevel = false,
         gestures = false,
-        extraModifier = if (pip) Modifier.pointerInput(stage) {
-            detectDragGestures { change, amount ->
-                change.consume()
-                miniDrag = Offset(miniDrag.x + amount.x, miniDrag.y + amount.y)
+        // One transform detector handles both single-finger drag (reposition) and pinch (resize),
+        // so the two gestures never fight; double-tap restores the default size + position (P8).
+        extraModifier = if (pip) Modifier
+            .pointerInput(Unit) {
+                detectTransformGestures { _, pan, zoom, _ ->
+                    if (zoom != 1f) viewModel.resizePip(zoom)
+                    if (pan != Offset.Zero) viewModel.dragPip(pan.x, pan.y)
+                }
             }
-        } else Modifier,
+            .pointerInput(Unit) { detectTapGestures(onDoubleTap = { viewModel.resetPip() }) }
+        else Modifier,
         showExpand = pip, onExpand = { viewModel.toggleLayout() },
     )
 }
@@ -277,18 +303,20 @@ private fun PreviewSurface(
             .size(wDp, hDp)
             .then(extraModifier),
     ) {
-        PreviewSurfaceView(slotA, viewModel, Modifier.fillMaxSize(), mediaOverlay)
-        PreviewGuides(rollDeg = rollDeg, showGrid = showGrid, showCrosshair = showCrosshair, showLevel = showLevel, modifier = Modifier.fillMaxSize())
+        PreviewSurfaceView(slotA, viewModel, Modifier.fillMaxSize(), mediaOverlay, corner = corner)
+        PreviewGuides(rollDeg = rollDeg, showGrid = showGrid, showCrosshair = showCrosshair, showLevel = showLevel, levelValid = state.levelValid, modifier = Modifier.fillMaxSize())
         if (slotA) FocusRing(state.focusTap, Modifier.fillMaxSize())
         if (slotA && state.showPipTracker) ZoomTrackerFrame(state.sensorW, state.sensorH, Modifier.fillMaxSize())
-        PreviewFrame(recording = state.isRecording, corner = corner, modifier = Modifier.fillMaxSize())
+        // Slot B is a TextureView already clipped to the rounded outline (true content clipping); only
+        // stroke its border. Slot A is a SurfaceView on the black stage, so paint the corner slivers.
+        PreviewFrame(recording = state.isRecording, corner = corner, fillCorners = slotA, modifier = Modifier.fillMaxSize())
         if (gestures) {
             Box(
                 Modifier.fillMaxSize()
                     .pointerInput(Unit) { detectTransformGestures { _, _, zoom, _ -> if (zoom != 1f) viewModel.pinchZoom(zoom) } }
                     .pointerInput(Unit) {
                         detectTapGestures(
-                            onTap = { o -> viewModel.tapFocusPreview(o.x / size.width, o.y / size.height, portrait = true) },
+                            onTap = { o -> viewModel.tapFocusPreview(o.x / size.width, o.y / size.height, size.width.toFloat() / size.height.toFloat()) },
                             onLongPress = { viewModel.toggleAeAfLock() },
                         )
                     },
@@ -308,23 +336,68 @@ private fun PreviewSurface(
     }
 }
 
-/** A SurfaceView bound to one preview slot (A or B); mediaOverlay lifts the mini above the main. */
+/**
+ * Preview slot widget. Slot A (the main view) stays a SurfaceView for lowest latency. Slot B (the
+ * PiP mini / second Split panel) is a TextureView: it composites WITHIN the view hierarchy, so a
+ * rounded outline genuinely clips the live content (P7) — the mini's corners reveal the main preview
+ * behind it instead of painting black wedges over it. The GL pipeline is unchanged; only the widget
+ * differs. The SurfaceTexture-backed Surface is reused across resizes (zero black frames on toggle).
+ */
 @Composable
-private fun PreviewSurfaceView(slotA: Boolean, viewModel: CameraViewModel, modifier: Modifier = Modifier, mediaOverlay: Boolean = false) {
-    AndroidView(
-        modifier = modifier,
-        factory = { ctx ->
-            SurfaceView(ctx).apply {
-                if (mediaOverlay) setZOrderMediaOverlay(true)
-                holder.addCallback(object : SurfaceHolder.Callback {
-                    private fun attach(s: Surface?) { if (slotA) viewModel.attachPreviewA(s) else viewModel.attachPreviewB(s) }
-                    override fun surfaceCreated(holder: SurfaceHolder) { attach(holder.surface) }
-                    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) { attach(holder.surface) }
-                    override fun surfaceDestroyed(holder: SurfaceHolder) { attach(null) }
-                })
-            }
-        },
-    )
+private fun PreviewSurfaceView(
+    slotA: Boolean,
+    viewModel: CameraViewModel,
+    modifier: Modifier = Modifier,
+    mediaOverlay: Boolean = false,
+    corner: Dp = 0.dp,
+) {
+    if (slotA) {
+        AndroidView(
+            modifier = modifier,
+            factory = { ctx ->
+                SurfaceView(ctx).apply {
+                    holder.addCallback(object : SurfaceHolder.Callback {
+                        override fun surfaceCreated(holder: SurfaceHolder) { viewModel.attachPreviewA(holder.surface) }
+                        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) { viewModel.attachPreviewA(holder.surface) }
+                        override fun surfaceDestroyed(holder: SurfaceHolder) { viewModel.attachPreviewA(null) }
+                    })
+                }
+            },
+        )
+    } else {
+        AndroidView(
+            modifier = modifier,
+            factory = { ctx ->
+                TextureView(ctx).apply {
+                    isOpaque = false
+                    val r = corner.value * ctx.resources.displayMetrics.density
+                    if (r > 0f) {
+                        outlineProvider = object : ViewOutlineProvider() {
+                            override fun getOutline(view: View, outline: Outline) {
+                                outline.setRoundRect(0, 0, view.width, view.height, r)
+                            }
+                        }
+                        clipToOutline = true
+                    }
+                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        private var surface: Surface? = null
+                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                            surface = Surface(st).also { viewModel.attachPreviewB(it) }
+                        }
+                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                            // Same SurfaceTexture/Surface stays valid; GL re-queries the size each frame.
+                        }
+                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                            viewModel.attachPreviewB(null)
+                            surface?.release(); surface = null
+                            return true
+                        }
+                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                    }
+                }
+            },
+        )
+    }
 }
 
 // ---- Geometry helpers (pure, pixel space) ----
@@ -337,14 +410,15 @@ private fun containGeo(screenW: Float, screenH: Float, aspect: Float): Geo {
     return Geo((screenW - w) / 2f, (screenH - h) / 2f, w, h)
 }
 
-/** Floating mini, default middle-right of the stage, draggable (clamped inside the stage). */
-private fun miniGeo(stage: Rect, portrait: Boolean, drag: Offset): Geo {
+/** Floating mini, default middle-right of the stage, draggable + pinch-resizable (clamped on-screen).
+ *  Aspect is fixed (9:16 front / 16:9 single); scale only changes size, never proportions (P8). */
+private fun miniGeo(stage: Rect, portrait: Boolean, drag: Offset, scale: Float = 1f): Geo {
     val aspect = if (portrait) 9f / 16f else 16f / 9f
     val stageW = stage.width
     val stageH = stage.height
-    var w = stageW * (if (portrait) 0.30f else 0.42f)
+    var w = com.twintake.camera.domain.PipMath.miniWidth(stageW, if (portrait) 0.30f else 0.42f, scale, 0.70f)
     var h = w / aspect
-    val maxH = stageH * 0.5f
+    val maxH = stageH * 0.6f
     if (h > maxH) { h = maxH; w = h * aspect }
     val margin = stageW * 0.04f
     val defX = stage.right - w - margin

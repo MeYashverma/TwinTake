@@ -395,21 +395,35 @@ class CameraEngine(
         }
     }
 
-    /** Tap-to-focus at normalized preview coordinates (0..1). */
+    /**
+     * Tap-to-focus at normalized SENSOR coordinates (0..1). Sends a ONE-SHOT AF trigger via capture(),
+     * then returns the repeating request to IDLE. Previously AF_TRIGGER_START was left in the repeating
+     * request, re-triggering AF every frame (constant hunting, poor close-focus). Also skips re-triggering
+     * while a scan is already active, and respects CONTROL_MAX_REGIONS_AF.
+     */
     fun tapFocus(nx: Float, ny: Float) {
         handler.post {
             val l = lens ?: return@post
             val b = backBuilder ?: return@post
+            val s = backSession ?: return@post
+            if (isClosing) return@post
+            // Don't stack triggers on an in-flight scan (reduces hunting / focus pumping).
+            val afState = lastResult?.get(CaptureResult.CONTROL_AF_STATE)
+            if (afState == CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN || afState == CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN) return@post
             val active = l.sensorPixelSize
-            val size = (active.width * 0.1f).toInt().coerceAtLeast(1)
-            val cx = (nx * active.width).toInt().coerceIn(0, active.width - size)
-            val cy = (ny * active.height).toInt().coerceIn(0, active.height - size)
-            val region = MeteringRectangle(cx, cy, size, size, MeteringRectangle.METERING_WEIGHT_MAX)
-            b.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(region))
-            b.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(region))
+            if (l.maxRegionsAf > 0) {
+                val size = (active.width * 0.1f).toInt().coerceAtLeast(1)
+                val cx = (nx * active.width).toInt().coerceIn(0, active.width - size)
+                val cy = (ny * active.height).toInt().coerceIn(0, active.height - size)
+                val region = MeteringRectangle(cx, cy, size, size, MeteringRectangle.METERING_WEIGHT_MAX)
+                b.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(region))
+                b.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(region))
+            }
+            // One-shot trigger, then IDLE in the repeating request so AF settles instead of re-scanning.
             b.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
-            repeat(false)
+            runCatching { s.capture(b.build(), captureCallback, handler) }
             b.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
+            repeat(false)
         }
     }
 

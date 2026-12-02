@@ -51,6 +51,10 @@ class RenderThread {
 
     @Volatile var params: RenderParams = RenderParams()
     @Volatile var clock: FrameClock? = null
+    /** Whether the back SurfaceTexture transform bakes the sensor rotation (pre-rotating HAL). The
+     *  ViewModel reads this so tap-to-focus uses the same effective rotation the shader applies. */
+    @Volatile var backBakedRotation: Boolean = false
+        private set
     @Volatile private var streamW = 1920
     @Volatile private var streamH = 1440
     @Volatile private var pendingA: Surface? = null
@@ -150,6 +154,32 @@ class RenderThread {
         }
     }
 
+    /**
+     * Atomically attach the encoder windows AND start the recorder clock in ONE GL-thread message, so
+     * no drawFrame can advance the time origin between the two (the surfaces are valid before the clock
+     * is visible). This anchors t0 to the first frame actually drawn to a valid encoder (P3).
+     */
+    fun beginRecording(frameClock: FrameClock, portraitSurface: Surface?, landscapeSurface: Surface?) {
+        if (!::handler.isInitialized) { clock = frameClock; return }
+        handler.post {
+            portrait?.release(); portrait = null
+            landscape?.release(); landscape = null
+            portrait = safeWindow(portraitSurface)
+            landscape = safeWindow(landscapeSurface)
+            clock = frameClock
+        }
+    }
+
+    /** Stop the clock and detach encoder windows in one message (clean teardown ordering). */
+    fun endRecording() {
+        if (!::handler.isInitialized) { clock = null; return }
+        handler.post {
+            clock = null
+            portrait?.release(); portrait = null
+            landscape?.release(); landscape = null
+        }
+    }
+
     /** Create an EGL window only for a live Surface + context; never throws (returns null otherwise). */
     private fun safeWindow(surface: Surface?): WindowSurface? {
         val c = core ?: return null
@@ -171,6 +201,7 @@ class RenderThread {
             c.makePbufferCurrent()
             if (runCatching { st.updateTexImage() }.isFailure) return
             st.getTransformMatrix(backMat)
+            backBakedRotation = Orientation.stHasBakedRotation(backMat)
             val ts = st.timestamp
             val p = params
             val frontReady = p.frontBackMode && frontSt != null
@@ -178,7 +209,11 @@ class RenderThread {
                 frontSt?.let { runCatching { it.updateTexImage() }; it.getTransformMatrix(frontMat) }
             }
 
-            val pts = clock?.pts(ts)
+            // Only advance the recorder clock (which anchors the shared time origin) when an encoder
+            // window is actually valid, so t0 = the first frame that can really be encoded — not a frame
+            // consumed while the encoder surfaces were still attaching (P3 startup sync).
+            val encReady = portrait?.isValid == true || landscape?.isValid == true
+            val pts = if (encReady) clock?.pts(ts) else null
             if (pts != null) {
                 // 9:16 file: full upright frame clipped left/right to 9:16 (true squares, tall framing).
                 portrait?.let { drawCoverClip(it, prog, p, pts) }
@@ -257,7 +292,10 @@ class RenderThread {
         // sensor's border columns/rows so the 16:9 mini fills its rounded box edge-to-edge.
         val tex = TexTransform.build(backMat, TexTransform.FULL, p.rotationPortrait, p.glScale, p.eisDx, p.eisDy, p.rollDeg, p.mirror, guardInset, p.rotationOffset)
         prog.draw(backTex, tex, 1f / p.sensorW, 1f / p.sensorH, p.sharpen, p.blur, false, 0f)
-        if (tracker) drawTracker(prog, win, p)
+        if (tracker) {
+            val shaderRot = Orientation.appliedRotation(p.rotationPortrait, baked, p.rotationOffset)
+            drawTracker(prog, win, p, fullAspect, overscan, guardInset, shaderRot, aspectRot)
+        }
         win.swap(pts)
     }
 
@@ -282,37 +320,38 @@ class RenderThread {
      * a live tracking box marking the zoomed region. Appears at >=15x. Upper-right keeps it clear of
      * the 16:9 / front PiP mini, which sits middle-right above the zoom bar.
      */
-    private fun drawTracker(prog: FrameProgram, win: WindowSurface, p: RenderParams) {
+    private fun drawTracker(
+        prog: FrameProgram, win: WindowSurface, p: RenderParams,
+        fullAspect: Float, overscan: Float, guardInset: Float, shaderRot: Int, aspectRot: Int,
+    ) {
         val margin = (win.width * 0.04f).toInt().coerceAtLeast(8)
         val bw = (win.width * 0.30f).toInt()
-        val bh = (bw * p.sensorW.toFloat() / p.sensorH.toFloat()).toInt()   // upright sensor aspect
+        val bh = (bw * p.sensorW.toFloat() / p.sensorH.toFloat()).toInt()   // fixed 3:4 inset (matches ZoomTrackerFrame)
         val x = win.width - bw - margin                                   // top-right in GL coords
-        // Sit ~12% down from the surface top so the tracker clears the translucent top bar (the
-        // full-screen main extends behind it) and stays well above the middle-right PiP mini.
+        // Sit ~12% down from the surface top so the map clears the translucent top bar and stays well
+        // above the middle-right PiP mini.
         val topMargin = (win.height * 0.12f).toInt().coerceAtLeast(margin)
         val y = win.height - bh - topMargin
         GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
         GLES20.glScissor(x, y, bw, bh)
         GLES20.glViewport(x, y, bw, bh)
-        // Wide (1x) feed, cover-fit to the inset so it is never distorted.
-        val baked = Orientation.stHasBakedRotation(backMat)
-        val aspectRot = Orientation.aspectRotation(p.rotationPortrait, baked, p.rotationOffset)
-        val inAspect = CropGeometry.screenAspect(TexTransform.FULL, p.sensorW, p.sensorH, aspectRot)
-        val (uvX, uvY) = CropGeometry.coverUvScale(inAspect, bw.toFloat() / bh.toFloat())
+        // GENUINE wide (1x) feed: while the map is active the hardware zoom is pinned at min, so this
+        // same texture is the widest live view. Cover-fit to the inset (never distorted).
+        val overviewAspect = bw.toFloat() / bh.toFloat()
+        val (uvX, uvY) = CropGeometry.coverUvScale(fullAspect, overviewAspect)
         val tex = TexTransform.build(backMat, TexTransform.FULL, p.rotationPortrait, 1f, 0f, 0f, 0f, p.mirror, 0f, p.rotationOffset, uvX, uvY)
         prog.draw(backTex, tex, 1f / p.sensorW, 1f / p.sensorH, 0f, 0f, false, 0f)
-        // VISIBLE target framing box + center crosshair. The true zoomed region (1/zoom) is only a few
-        // pixels at 30x-100x, so a literal 1/zoom box is invisible. Instead draw a clearly visible box
-        // that still shrinks as zoom rises (1/sqrt(zoom) with a generous floor), so the user can always
-        // see where the zoomed frame is pointing within the wide view.
-        // True proportional zoom region (1/zoom) with a visibility floor, so the rectangle shrinks as
-        // zoom rises yet stays legible at 50x-100x (outline + crosshair below carry the contrast).
-        val zoom = 1f / p.trackerZoomFraction.coerceAtLeast(0.001f)
-        // Dynamic rectangle: true zoom size + primary aspect, positioned at the EFFECTIVE crop center
-        // (moves with the EIS/pan warp), clamped inside the wide overview. Not a fixed-center box.
-        val rect = com.twintake.camera.domain.ZoomModel.trackerRect(zoom, p.trackerCenterX, p.trackerCenterY, p.trackerAspect)
-        val boxW = (bw * rect.w).toInt().coerceAtLeast(12)
-        val boxH = (bh * rect.h).toInt().coerceAtLeast(12)
+        // The yellow rectangle is the REAL effective primary crop, computed from the exact sampler
+        // chain (guard inset, digital zoom, EIS warp, roll, cover clip, overview cover-fit). It shrinks
+        // with zoom and MOVES with the actual framing shift — no centered 1/zoom box, no invented gyro
+        // position. A tiny pixel floor keeps it legible at 100x; the crosshair marks the true center.
+        val rect = com.twintake.camera.domain.GuideMap.effectiveCrop(
+            p.sensorW, p.sensorH, shaderRot, aspectRot, p.glScale, guardInset,
+            p.eisDx, p.eisDy, p.rollDeg, p.mirror,
+            win.width.toFloat() / win.height.toFloat(), overscan, overviewAspect,
+        )
+        val boxW = (bw * rect.w).toInt().coerceAtLeast(4)
+        val boxH = (bh * rect.h).toInt().coerceAtLeast(4)
         val cxp = x + (rect.cx * bw).toInt()
         val cyp = y + (rect.cy * bh).toInt()
         val bx = cxp - boxW / 2

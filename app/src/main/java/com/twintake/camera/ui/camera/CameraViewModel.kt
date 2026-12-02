@@ -191,6 +191,26 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(layout = if (it.layout == PreviewLayout.PIP) PreviewLayout.SPLIT else PreviewLayout.PIP) }
     }
 
+    /** Pinch-resize the PiP mini (aspect preserved, bounded). Persisted across mode/orientation. */
+    fun resizePip(pinch: Float) {
+        _state.update { it.copy(pipScale = com.twintake.camera.domain.PipMath.resized(it.pipScale, pinch)) }
+    }
+
+    /** Drag-reposition the PiP mini; the layout clamps it on-screen. */
+    fun dragPip(dx: Float, dy: Float) {
+        _state.update { it.copy(pipOffsetX = it.pipOffsetX + dx, pipOffsetY = it.pipOffsetY + dy) }
+    }
+
+    /** Restore the mini's default size + position. */
+    fun resetPip() {
+        _state.update { it.copy(pipScale = 1f, pipOffsetX = 0f, pipOffsetY = 0f) }
+    }
+
+    /** Cycle the Front/Back preview aspect assignment (P9). Preview-only; recording format unchanged. */
+    fun cycleFrontBackAspect() {
+        _state.update { it.copy(frontBackAspect = it.frontBackAspect.next()) }
+    }
+
     fun setPermission(granted: Boolean) {
         _state.update { it.copy(hasPermission = granted) }
         if (granted && started && _state.value.recorderState == RecorderState.IDLE) openCamera()
@@ -327,26 +347,30 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     fun tapFocus(nx: Float, ny: Float) { if (::engine.isInitialized) engine.tapFocus(nx, ny) }
 
     /**
-     * Map a tap on an upright preview panel (normalized panel coords) back to sensor coordinates,
-     * undoing the output rotation and the panel's crop, then focus/meter there.
+     * Map a tap on the primary preview window (normalized, y down) to sensor AF/AE coordinates using
+     * the EXACT live sampler chain (digital zoom, EIS warp, roll, guard inset, cover clip + overscan,
+     * and the shader's effective rotation). Previously this used the FILE crop and ignored zoom/warp,
+     * so taps at high zoom or near the frame edges focused the wrong spot. [windowAspect] is the real
+     * panel w/h so the cover-crop fraction is exact for any layout (PiP/Split/full-screen).
      */
-    fun tapFocusPreview(nx: Float, ny: Float, portrait: Boolean) {
+    fun tapFocusPreview(nx: Float, ny: Float, windowAspect: Float) {
         _state.update { it.copy(focusTap = FocusTap(nx, ny, System.currentTimeMillis())) }
         val s = _state.value
-        val crop = if (portrait) CropGeometry.portraitCrop(s.sensorW, s.sensorH, s.quarterTurns)
-        else CropGeometry.landscapeCrop(s.sensorW, s.sensorH, s.quarterTurns)
         val primaryFront = s.facingFront && s.lensMode != LensMode.FRONT_BACK
-        val sensorOrientation = (if (primaryFront) caps?.front?.sensorOrientation else caps?.back?.sensorOrientation) ?: 90
-        val rot = (CropGeometry.outputRotation(sensorOrientation, primaryFront, s.quarterTurns) + s.settings.rotationOffset) % 360
-        // Inverse of the clockwise sensor->output rotation.
-        val sx: Float; val sy: Float
-        when (rot) {
-            90 -> { sx = ny; sy = 1f - nx }
-            180 -> { sx = 1f - nx; sy = 1f - ny }
-            270 -> { sx = 1f - ny; sy = nx }
-            else -> { sx = nx; sy = ny }
-        }
-        tapFocus(crop.left + sx * crop.width, crop.top + sy * crop.height)
+        // Front single-lens AF regions are not wired to the front session; keep its continuous AF.
+        if (primaryFront) return
+        val p = render.params
+        val baked = render.backBakedRotation
+        val shaderRot = com.twintake.camera.domain.Orientation.appliedRotation(p.rotationPortrait, baked, p.rotationOffset)
+        val aspectRot = com.twintake.camera.domain.Orientation.aspectRotation(p.rotationPortrait, baked, p.rotationOffset)
+        val guardInset = maxOf(p.eisInset, EisMath.EDGE_GUARD_INSET)
+        val fullAspect = CropGeometry.screenAspect(CropGeometry.Rect(0f, 0f, 1f, 1f), p.sensorW, p.sensorH, aspectRot)
+        val overscan = EisMath.coverOverscan(p.eisDx, p.eisDy, p.rollDeg, fullAspect, guardInset)
+        val (sx, sy) = com.twintake.camera.domain.GuideMap.tapToSensor(
+            nx, ny, p.sensorW, p.sensorH, shaderRot, aspectRot, p.glScale, guardInset,
+            p.eisDx, p.eisDy, p.rollDeg, p.mirror, windowAspect, overscan,
+        )
+        tapFocus(sx, sy)
     }
 
     /** Tap on the full-screen viewfinder: nx/ny are normalized within the upright sensor viewport. */
@@ -452,8 +476,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 // start() creates the encoders + their input surfaces; only then are they non-null.
                 rec.start()
                 val tEnc = android.os.SystemClock.elapsedRealtime()
-                render.setEncoderSurfaces(rec.portraitSurface, rec.landscapeSurface)
-                render.clock = rec
+                // Attach encoder windows + start the clock atomically on the GL thread so the shared
+                // time origin anchors to the first frame actually encoded (P3 startup sync).
+                render.beginRecording(rec, rec.portraitSurface, rec.landscapeSurface)
                 _state.update { it.copy(recorderState = RecorderState.RECORDING, elapsedSeconds = 0, formatDrawerOpen = false, manualDrawerOpen = false) }
                 // Stash handles for finalize.
                 recordingHandles = listOfNotNull(pHandle, lHandle)
@@ -473,8 +498,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         val handles = recordingHandles
         viewModelScope.launch {
             _state.update { it.copy(recorderState = RecorderState.STOPPING) }
-            render.clock = null
-            render.setEncoderSurfaces(null, null)
+            render.endRecording()
             val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { rec.stop() }
             for (h in handles) takesRepo.finalize(h, result.success)
             recorder = null
@@ -604,10 +628,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     frontRotation = frontRot,
                     rotationOffset = s.settings.rotationOffset,
                     trackerActive = trackerOn,
-                    trackerZoomFraction = 1f / displayZoom.coerceAtLeast(1f),
-                    trackerCenterX = (0.5f + smoothWarpDx).coerceIn(0f, 1f),
-                    trackerCenterY = (0.5f + smoothWarpDy).coerceIn(0f, 1f),
-                    trackerAspect = 9f / 16f,
                 )
                 // Throttle UI recomposition: push zoom only while it actually changes (zoom animation),
                 // the level at ~12Hz, and elapsed only when the second ticks. At idle this pushes almost
@@ -624,7 +644,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                         it.copy(
                             zoom = displayZoom,
                             showPipTracker = tracker,
-                            levelRollDeg = warp.levelRollDeg,
+                            // Remap the gravity roll to the upright UI orientation so portrait AND
+                            // landscape read 0 when level (P6). Invalid near face-up/down.
+                            levelRollDeg = com.twintake.camera.domain.LevelMath.forDisplay(warp.levelRollDeg, turns, displayRot),
+                            levelValid = warp.levelValid,
                             elapsedSeconds = elapsed ?: it.elapsedSeconds,
                         )
                     }

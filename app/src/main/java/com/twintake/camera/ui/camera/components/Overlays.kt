@@ -129,7 +129,10 @@ fun PreviewGuides(
     showCrosshair: Boolean,
     showLevel: Boolean,
     modifier: Modifier = Modifier,
+    levelValid: Boolean = true,
 ) {
+    val textMeasurer = rememberTextMeasurer()
+    val angleStyle = remember { TextStyle(color = Color.White.copy(alpha = 0.9f), fontSize = 11.sp) }
     Canvas(modifier = modifier) {
         if (showGrid) {
             val c = Color.White.copy(alpha = 0.20f)
@@ -148,13 +151,32 @@ fun PreviewGuides(
         }
         if (showLevel) {
             val cx = size.width / 2; val cy = size.height / 2
-            val level = EisMath.isLevel(rollDeg)
-            val c = if (level) LevelGreen else Color.White.copy(alpha = 0.75f)
-            val half = size.minDimension * 0.16f
-            rotate(degrees = -rollDeg, pivot = Offset(cx, cy)) {
-                drawLine(c, Offset(cx - half, cy), Offset(cx + half, cy), 3f)
-                drawCircle(c, radius = 4f, center = Offset(cx, cy))
+            val level = levelValid && EisMath.isLevel(rollDeg)
+            val c = when {
+                !levelValid -> Color.White.copy(alpha = 0.35f)
+                level -> LevelGreen
+                else -> Color.White.copy(alpha = 0.75f)
             }
+            val half = size.minDimension * 0.16f
+            // The bubble line stays horizontal when level; it tilts by the roll otherwise. Near
+            // face-up/down (invalid) draw a faint dashed line + "—" so no false level is claimed.
+            if (levelValid) {
+                rotate(degrees = -rollDeg, pivot = Offset(cx, cy)) {
+                    drawLine(c, Offset(cx - half, cy), Offset(cx + half, cy), 3f)
+                    drawCircle(c, radius = 4f, center = Offset(cx, cy))
+                }
+            } else {
+                drawLine(c, Offset(cx - half, cy), Offset(cx + half, cy), 3f,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f)))
+            }
+            // Numeric angle readout just below the line: clear level state + exact offset (P6).
+            val label = if (!levelValid) "—" else {
+                val r = com.twintake.camera.domain.LevelMath.normalize(rollDeg)
+                if (level) "0.0°" else String.format("%+.1f°", r)
+            }
+            val style = if (level) angleStyle.copy(color = LevelGreen) else angleStyle
+            val measured = textMeasurer.measure(label, style)
+            drawText(measured, topLeft = Offset(cx - measured.size.width / 2f, cy + half * 0.35f + 6f))
         }
     }
 }
@@ -169,15 +191,21 @@ fun PreviewFrame(
     recording: Boolean,
     corner: Dp = 18.dp,
     modifier: Modifier = Modifier,
+    fillCorners: Boolean = true,
 ) {
     Canvas(modifier = modifier) {
         val r = corner.toPx()
-        val path = Path().apply {
-            fillType = PathFillType.EvenOdd
-            addRect(Rect(0f, 0f, size.width, size.height))
-            addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(r, r)))
+        // SurfaceView panels (slot A) punch a hole in the window, so paint the corner slivers with the
+        // stage background. TextureView panels (slot B) are already clipped to the rounded outline, so
+        // painting slivers would put black wedges over the live preview behind — stroke the border only.
+        if (fillCorners && r > 0f) {
+            val path = Path().apply {
+                fillType = PathFillType.EvenOdd
+                addRect(Rect(0f, 0f, size.width, size.height))
+                addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(r, r)))
+            }
+            drawPath(path, CameraBlack)
         }
-        drawPath(path, CameraBlack)
         drawRoundRect(
             color = if (recording) RecordRed else Color.White.copy(alpha = 0.14f),
             size = Size(size.width, size.height),

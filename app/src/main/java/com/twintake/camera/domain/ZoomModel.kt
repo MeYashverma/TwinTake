@@ -66,26 +66,10 @@ object ZoomModel {
     fun trackerFraction(total: Float): Float =
         (1f / total.coerceAtLeast(1f)).coerceIn(0.02f, 0.5f)
 
-    /** Normalized rectangle (center + size, 0..1) of the zoomed crop inside the wide upright frame. */
+    /** Normalized rectangle (center + size, 0..1) of the zoomed crop inside the wide upright frame.
+     *  Computed by [GuideMap.effectiveCrop] from the real sampler chain — not a centered 1/zoom box. */
     data class TrackerRect(val cx: Float, val cy: Float, val w: Float, val h: Float)
 
-    /**
-     * The tracking rectangle representing the ACTUAL visible primary crop inside the wide overview.
-     * Size = true 1/zoom (floored for legibility); height derived from the primary crop aspect so the
-     * rectangle matches what the user sees (9:16 tall, not a square). Center = the effective crop center
-     * (0.5 + EIS/pan warp), clamped so the rectangle stays inside the wide frame. This makes the box
-     * MOVE with stabilization/pan offsets and SHRINK with zoom, rather than staying fixed-center.
-     */
-    fun trackerRect(total: Float, centerX: Float, centerY: Float, primaryAspect: Float): TrackerRect {
-        val aspect = if (primaryAspect > 0f) primaryAspect else 1f
-        var w = trackerFraction(total)
-        var h = w / aspect
-        if (h > 1f) { h = 1f; w = h * aspect }
-        if (w > 1f) { w = 1f; h = w / aspect }
-        val cx = centerX.coerceIn(w / 2f, 1f - w / 2f)
-        val cy = centerY.coerceIn(h / 2f, 1f - h / 2f)
-        return TrackerRect(cx, cy, w, h)
-    }
     fun zoomLockActive(total: Float, enabled: Boolean): Boolean =
         enabled && total >= ZOOM_LOCK_THRESHOLD
     fun sharpenStrength(total: Float): Float = when {

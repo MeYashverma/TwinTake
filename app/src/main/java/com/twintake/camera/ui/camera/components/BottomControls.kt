@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
@@ -56,6 +57,7 @@ fun BottomControls(
     onLastReview: () -> Unit,
     onLensMode: (LensMode) -> Unit,
     onToggleLayout: () -> Unit,
+    onCycleAspect: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -97,6 +99,21 @@ fun BottomControls(
         }
         if (!state.isRecording) {
             LensModeToggle(state.lensMode, state.formatCaps.concurrentFrontBack, onLensMode)
+            // Front/Back independent preview aspect assignment (P9). Preview-only; files keep their format.
+            if (state.lensMode == LensMode.FRONT_BACK) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(CameraSurface.copy(alpha = 0.85f))
+                        .clickable(onClick = onCycleAspect)
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(Icons.Filled.AspectRatio, null, tint = Muted, modifier = Modifier.size(15.dp))
+                    Text(state.frontBackAspect.label, style = MaterialTheme.typography.labelMedium, color = OnCamera)
+                }
+            }
         }
     }
 }

@@ -25,12 +25,8 @@ data class RenderParams(
     val frontRotation: Int = 270,
     // Per-device rotation calibration (deg), always applied on top of the computed orientation.
     val rotationOffset: Int = 0,
-    // Preview-only wide-angle zoom tracker shown past the zoom threshold (top-right of the main view).
+    // Preview-only wide-angle zoom guide map shown past the zoom threshold (top-right of the main
+    // view). The rectangle is computed in the renderer from the REAL sampler chain (GuideMap), so no
+    // fabricated center/size is published here — only whether the map is active.
     val trackerActive: Boolean = false,
-    val trackerZoomFraction: Float = 1f,   // 1/zoom: size of the zoomed region inside the wide feed
-    // Effective center of the zoomed crop in upright normalized coords (0..1). Moves with the EIS/pan
-    // warp so the tracking rectangle reflects the ACTUAL visible region, not a fixed center.
-    val trackerCenterX: Float = 0.5f,
-    val trackerCenterY: Float = 0.5f,
-    val trackerAspect: Float = 9f / 16f,   // w/h of the primary preview crop the rectangle represents
 )

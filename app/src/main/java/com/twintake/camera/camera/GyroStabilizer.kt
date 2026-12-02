@@ -16,6 +16,8 @@ data class EisWarp(
     val dy: Float = 0f,
     val rollDeg: Float = 0f,
     val levelRollDeg: Float = 0f,
+    /** False when the screen is near face-up/down and roll is physically undefined. */
+    val levelValid: Boolean = true,
 )
 
 /**
@@ -59,6 +61,10 @@ class GyroStabilizer(context: Context) : SensorEventListener {
     private var absRollDeg = 0f
     private var rvInit = false
     private var lastRvNs = 0L
+    // Dedicated horizontal-level roll from the gravity projection (independent of the EIS warp).
+    private var levelRoll = 0f
+    private var levelValid = true
+    private var levelInit = false
 
     // Gyro high-frequency roll state.
     private var rollG = 0f
@@ -146,6 +152,17 @@ class GyroStabilizer(context: Context) : SensorEventListener {
         val ts = event.timestamp
         val dt = if (lastRvNs == 0L) 0.02f else (ts - lastRvNs) / 1_000_000_000f
         lastRvNs = ts
+        // Horizontal level: gravity-projection roll (robust at all pitches), lightly low-passed with
+        // angle wrapping. Kept separate from the EIS horizon correction so the level never fights stab.
+        val gravRoll = com.twintake.camera.domain.LevelMath.rollFromRotationMatrix(rotationMatrix)
+        if (gravRoll == null) {
+            levelValid = false
+        } else {
+            levelValid = true
+            if (!levelInit) { levelRoll = gravRoll; levelInit = true }
+            val la = com.twintake.camera.domain.EisMath.alphaForDt(dt.coerceIn(0.001f, 0.1f), 0.08f)
+            levelRoll = com.twintake.camera.domain.LevelMath.smooth(levelRoll, gravRoll, la)
+        }
         if (!rvInit) { smoothAz = az; smoothPitch = pitch; rvInit = true }
         val a = EisMath.alphaForDt(dt.coerceIn(0.001f, 0.1f), EisMath.timeConstantSeconds(totalZoom, zoomLock, ultra))
         // Azimuth wraps at +/-pi; take the shortest angular step so the smooth path tracks continuously.
@@ -171,7 +188,7 @@ class GyroStabilizer(context: Context) : SensorEventListener {
             gyroInit -> Math.toDegrees((smoothRollG - rollG).toDouble()).toFloat()
             else -> 0f
         }.coerceIn(-rollCap, rollCap)
-        warp = EisWarp(dx, dy, roll, absRollDeg)
+        warp = EisWarp(dx, dy, roll, levelRoll, levelValid)
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}

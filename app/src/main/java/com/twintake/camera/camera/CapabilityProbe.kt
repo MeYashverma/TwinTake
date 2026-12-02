@@ -31,6 +31,8 @@ data class LensCapabilities(
     val minFocusDistance: Float,
     /** SENSOR_INFO_TIMESTAMP_SOURCE == REALTIME: frame timestamps are boottime, not System.nanoTime. */
     val timestampRealtime: Boolean,
+    /** CONTROL_MAX_REGIONS_AF: how many AF metering regions the lens accepts (0 = none). */
+    val maxRegionsAf: Int,
     val isoRange: IntRange,
     val exposureRangeNs: LongRange,
     val aeCompStep: Float,
@@ -142,6 +144,7 @@ object CapabilityProbe {
         val minFocus = ch.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
         val tsSource = ch.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE)
         val realtime = tsSource == CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
+        val maxAf = ch.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0
         val iso = ch.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
         val exp = ch.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
         val step = ch.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)
@@ -149,8 +152,10 @@ object CapabilityProbe {
         val aeFpsRanges = ch.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
             ?.map { it.lower to it.upper } ?: emptyList()
 
+        // Probe EVERY output size's min frame duration (not just the first 12): a 1080p60-capable size
+        // can sit deep in the list, and truncating falsely denied genuine high-FPS (P10).
         val fpsBySize = HashMap<Size, Int>()
-        for (s in sizes.take(12)) {
+        for (s in sizes) {
             val minNs = runCatching { map?.getOutputMinFrameDuration(ImageFormat.PRIVATE, s) }.getOrNull() ?: 0L
             fpsBySize[s] = if (minNs > 0) (1_000_000_000L / minNs).toInt().coerceAtMost(120) else 30
         }
@@ -162,6 +167,7 @@ object CapabilityProbe {
             hasManualSensor = manualSensor, hasManualPostProcessing = manualPost,
             minFocusDistance = minFocus,
             timestampRealtime = realtime,
+            maxRegionsAf = maxAf,
             isoRange = (iso?.lower ?: 100)..(iso?.upper ?: 3200),
             exposureRangeNs = (exp?.lower ?: 1_000L)..(exp?.upper ?: 1_000_000_000L),
             aeCompStep = step?.toFloat() ?: (1f / 3f),
@@ -207,16 +213,16 @@ object CapabilityProbe {
     }
 
     private fun streamFpsCaps(lens: LensCapabilities): FormatCapabilities {
-        // The camera must deliver a stream large enough for the crops at the target fps.
-        fun sizeAtLeast(w: Int, h: Int): Size? =
-            lens.videoSizes.firstOrNull { it.width >= w && it.height >= h }
-        val uhdSize = sizeAtLeast(3840, 2160)
-        val hdSize = sizeAtLeast(1920, 1080)
-        fun fpsAt(s: Size?): Int = s?.let { lens.maxFpsBySize[it] } ?: 0
+        // A format is supported only if SOME output size large enough for the crop actually delivers the
+        // target rate. Checking just the largest size (as before) falsely denied 1080p60 when the big
+        // 4:3 buffer is 30fps but a 1920x1080 buffer runs at 60fps (P10). Never advertise a rate no
+        // qualifying stream reaches — the capture session must genuinely deliver it, not just the encoder.
+        fun anySizeFps(w: Int, h: Int, fps: Int): Boolean =
+            lens.videoSizes.any { it.width >= w && it.height >= h && (lens.maxFpsBySize[it] ?: 0) >= fps }
         return FormatCapabilities(
-            supports4k = uhdSize != null && fpsAt(uhdSize) >= 30,
-            supports4k60 = uhdSize != null && fpsAt(uhdSize) >= 60,
-            supports1080p60 = hdSize != null && fpsAt(hdSize) >= 60,
+            supports4k = anySizeFps(3840, 2160, 30),
+            supports4k60 = anySizeFps(3840, 2160, 60),
+            supports1080p60 = anySizeFps(1920, 1080, 60),
         )
     }
 

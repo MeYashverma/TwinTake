@@ -60,6 +60,13 @@ data class CameraUiState(
     val storageLabel: String = "",
     val thermalBanner: String? = null,
     val levelRollDeg: Float = 0f,
+    val levelValid: Boolean = true,
+    // Resizable PiP mini (P8): scale multiplier + drag offset, persisted across mode/orientation.
+    val pipScale: Float = 1f,
+    val pipOffsetX: Float = 0f,
+    val pipOffsetY: Float = 0f,
+    // Independent Front/Back preview aspect assignment (P9); preview-only, recording unchanged.
+    val frontBackAspect: com.twintake.camera.domain.FrontBackAspect = com.twintake.camera.domain.FrontBackAspect.BOTH_PORTRAIT,
     val quarterTurns: Int = 0,
     val sensorW: Int = 1920,
     val sensorH: Int = 1440,
