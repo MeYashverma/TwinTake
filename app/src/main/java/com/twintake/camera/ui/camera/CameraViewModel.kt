@@ -422,7 +422,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         // coroutine could null the NEW encoder surfaces / overwrite the recorder mid-finalize (rapid
         // start/stop race -> corrupted or empty file).
         if (!s.hasPermission || s.isRecording || s.recorderState == RecorderState.STOPPING) return
-        viewModelScope.launch {
+        // Heavy recording init (MediaStore insert, 2x MediaCodec 4K encoders + input surfaces, AudioRecord,
+        // AAC encoder, MediaMuxer) runs OFF the main thread so pressing Record never freezes the camera UI.
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val tPress = android.os.SystemClock.elapsedRealtime()
             val resolved = s.resolved
             val takeNumber = projectsRepo.nextTakeNumber(s.project)
             val speed = if (s.timelapseMode) s.settings.timelapseSpeed else 1
@@ -435,6 +438,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     resolved.portrait, resolved.landscape, resolved.fps, caps?.supportsHevc ?: false,
                     pHandle.target, lHandle?.target, speed,
                     frontBack = resolved.lensMode == LensMode.FRONT_BACK,
+                    realtimeClock = caps?.back?.timestampRealtime ?: false,
                 )
                 rec.onLevel = { level ->
                     // Audio levels arrive at capture rate; throttle the meter to ~10Hz so it doesn't
@@ -444,13 +448,18 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 rec.onError = { msg -> _state.update { it.copy(cameraError = msg) } }
                 recorder = rec
+                val tHandles = android.os.SystemClock.elapsedRealtime()
                 // start() creates the encoders + their input surfaces; only then are they non-null.
                 rec.start()
+                val tEnc = android.os.SystemClock.elapsedRealtime()
                 render.setEncoderSurfaces(rec.portraitSurface, rec.landscapeSurface)
                 render.clock = rec
                 _state.update { it.copy(recorderState = RecorderState.RECORDING, elapsedSeconds = 0, formatDrawerOpen = false, manualDrawerOpen = false) }
                 // Stash handles for finalize.
                 recordingHandles = listOfNotNull(pHandle, lHandle)
+                // Lightweight startup instrumentation (logcat) to measure the real record-start bottleneck.
+                android.util.Log.i("TwinTakeRec", "start ${resolved.portrait.label}/${resolved.landscape?.label ?: "off"}@${resolved.fps} " +
+                    "handles=${tHandles - tPress}ms encoders+audio=${tEnc - tHandles}ms total=${android.os.SystemClock.elapsedRealtime() - tPress}ms")
             } catch (e: Exception) {
                 _state.update { it.copy(cameraError = "Couldn't start recording: ${e.message}") }
             }
@@ -543,7 +552,12 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 val lens = if (primaryFront) c?.front else c?.back
                 val hwMin = lens?.zoomMin ?: 1f
                 val hwMax = lens?.zoomMax ?: 1f
-                val split = ZoomModel.split(displayZoom, hwMin, hwMax)
+                // In the tracker range keep the SENSOR feed WIDE (hardware at min) and carry the zoom
+                // digitally in GL, so the same texture yields a genuine live wide overview AND the zoomed
+                // primary. Total zoom (hardware*digital) is unchanged, so the primary framing is continuous.
+                val trackerOn = ZoomModel.showPipTracker(displayZoom) && !frontBack
+                val split = if (trackerOn) com.twintake.camera.domain.ZoomSplit(hwMin, (displayZoom / hwMin).coerceAtLeast(1f))
+                    else ZoomModel.split(displayZoom, hwMin, hwMax)
                 if (::engine.isInitialized && kotlin.math.abs(split.hardware - lastHardwareZoom) > 0.005f) {
                     engine.setHardwareZoom(split.hardware)
                     lastHardwareZoom = split.hardware
@@ -589,8 +603,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     frontMirror = s.settings.mirrorFront,
                     frontRotation = frontRot,
                     rotationOffset = s.settings.rotationOffset,
-                    trackerActive = ZoomModel.showPipTracker(displayZoom) && !frontBack,
+                    trackerActive = trackerOn,
                     trackerZoomFraction = 1f / displayZoom.coerceAtLeast(1f),
+                    trackerCenterX = (0.5f + smoothWarpDx).coerceIn(0f, 1f),
+                    trackerCenterY = (0.5f + smoothWarpDy).coerceIn(0f, 1f),
+                    trackerAspect = 9f / 16f,
                 )
                 // Throttle UI recomposition: push zoom only while it actually changes (zoom animation),
                 // the level at ~12Hz, and elapsed only when the second ticks. At idle this pushes almost

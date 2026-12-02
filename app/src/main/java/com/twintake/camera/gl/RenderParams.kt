@@ -28,4 +28,9 @@ data class RenderParams(
     // Preview-only wide-angle zoom tracker shown past the zoom threshold (top-right of the main view).
     val trackerActive: Boolean = false,
     val trackerZoomFraction: Float = 1f,   // 1/zoom: size of the zoomed region inside the wide feed
+    // Effective center of the zoomed crop in upright normalized coords (0..1). Moves with the EIS/pan
+    // warp so the tracking rectangle reflects the ACTUAL visible region, not a fixed center.
+    val trackerCenterX: Float = 0.5f,
+    val trackerCenterY: Float = 0.5f,
+    val trackerAspect: Float = 9f / 16f,   // w/h of the primary preview crop the rectangle represents
 )

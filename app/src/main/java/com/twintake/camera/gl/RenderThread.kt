@@ -308,11 +308,15 @@ class RenderThread {
         // True proportional zoom region (1/zoom) with a visibility floor, so the rectangle shrinks as
         // zoom rises yet stays legible at 50x-100x (outline + crosshair below carry the contrast).
         val zoom = 1f / p.trackerZoomFraction.coerceAtLeast(0.001f)
-        val frac = com.twintake.camera.domain.ZoomModel.trackerFraction(zoom)
-        val boxW = (bw * frac).toInt().coerceAtLeast(12)
-        val boxH = (bh * frac).toInt().coerceAtLeast(12)
-        val bx = x + (bw - boxW) / 2
-        val by = y + (bh - boxH) / 2
+        // Dynamic rectangle: true zoom size + primary aspect, positioned at the EFFECTIVE crop center
+        // (moves with the EIS/pan warp), clamped inside the wide overview. Not a fixed-center box.
+        val rect = com.twintake.camera.domain.ZoomModel.trackerRect(zoom, p.trackerCenterX, p.trackerCenterY, p.trackerAspect)
+        val boxW = (bw * rect.w).toInt().coerceAtLeast(12)
+        val boxH = (bh * rect.h).toInt().coerceAtLeast(12)
+        val cxp = x + (rect.cx * bw).toInt()
+        val cyp = y + (rect.cy * bh).toInt()
+        val bx = cxp - boxW / 2
+        val by = cyp - boxH / 2
         val t = (bw * 0.018f).toInt().coerceIn(3, 5)
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
@@ -327,9 +331,9 @@ class RenderThread {
         solidRect(prog, bx, by, boxW, t, 1f, 0.95f, 0.20f, 1f)               // bottom
         solidRect(prog, bx, by, t, boxH, 1f, 0.95f, 0.20f, 1f)               // left
         solidRect(prog, bx + boxW - t, by, t, boxH, 1f, 0.95f, 0.20f, 1f)    // right
-        // Center crosshair so the aim point is unmistakable.
-        val cx = x + bw / 2
-        val cy = y + bh / 2
+        // Center crosshair at the rectangle's (dynamic) center so the aim point is unmistakable.
+        val cx = cxp
+        val cy = cyp
         val arm = (boxW * 0.30f).toInt().coerceAtLeast(6)
         solidRect(prog, cx - arm / 2, cy - t / 2, arm, t, 1f, 0.95f, 0.20f, 1f)   // horizontal
         solidRect(prog, cx - t / 2, cy - arm / 2, t, arm, 1f, 0.95f, 0.20f, 1f)   // vertical
