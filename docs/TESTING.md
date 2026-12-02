@@ -2,13 +2,14 @@
 
 ## Automated (run on every push via `.github/workflows/build.yml`)
 - `:app:assembleDebug` — full Compose + Camera2 + GL + MediaCodec compile, APK artifact.
-- `:app:testDebugUnitTest` — 120 domain tests (crop geometry + center-crop aspect + exact UV cover-fit,
+- `:app:testDebugUnitTest` — 149 domain tests (crop geometry + center-crop aspect + exact UV cover-fit,
   zoom split, format fallbacks, bitrates/storage, white balance, EIS clamp + rate-independent damping,
-  manual mapping, filenames, trim, time formatting, orientation + effective aspect rotation).
+  manual mapping, filenames, trim, time formatting, orientation + effective aspect rotation,
+  guide-map real-crop + tap mapping, start-sync origin anchor, gravity level, PiP bounds, Front/Back aspects).
 
 ## Local sandbox verification (this environment)
 - Domain logic compiled + executed with a JDK (PyPI `jdk4py`) + Kotlin compiler (embedded in the
-  Kotlin Jupyter wheel) against a JUnit-compatible harness: **120/120 pass**.
+  Kotlin Jupyter wheel) against a JUnit-compatible harness: **149/149 pass**.
 - Framework code (`camera/`, `gl/`, `record/`, `data/TakeRepository`) compile-checked against AOSP
   `android.jar` (API 35). Caught + fixed a real API-name bug (`LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION`).
 - Compose UI cannot compile locally (androidx artifacts unreachable); CI is authoritative for it.
@@ -193,6 +194,65 @@ Run on a recent flagship (concurrent + 4K60 capable) AND a mid-range phone (fall
 ### Settings persistence
 - [ ] All toggles/selectors persist across app restarts; theme applies to Settings only.
 - [ ] Keep-manual-controls restores dials next session; off resets them.
+
+## Iteration 15 device checklist (all [needs device] — no device in this sandbox)
+
+### P1 autofocus / close focus
+- [ ] Tap a close subject (text at 5/10/15–20/30 cm): focus locks on the tapped spot, no constant
+      hunting; compare focus time + success rate vs the stock camera. Repeat at 1 m and distant.
+- [ ] Tap near frame edges and at 5×/15×/30× zoom: the focus ring lands where tapped (mapping uses
+      the live crop, not the file crop). Long-press AE/AF lock still holds; manual focus still works.
+- [ ] Confirm the physical close-focus limit honestly (fixed-focus lens can't focus close; digital
+      zoom does not improve minimum focus distance).
+
+### P2 playback lifecycle
+- [ ] While playing / paused / buffering, press Back to camera: audio + video stop immediately,
+      camera resumes, no lingering player. Repeat navigation 10×; reopen the same take cleanly.
+- [ ] Background the app during review: playback pauses; resume returns paused (no surprise audio).
+
+### P3 4K startup (capture `adb logcat -s TwinTakeRec`)
+- [ ] Record 1080p30 / 1080p60 / 4K30 / 4K60. ffprobe/MediaInfo the first 5 s frame-by-frame and
+      compare with the middle: continuous motion from frame 1, no fast-forward/skip, correct duration.
+- [ ] Logs show `first video ptsUs` (origin shift), `preStartDrops`, `audioLeadDrops`, monotonic
+      `dUs` intervals. Confirm audio stays synced after the origin shift.
+
+### P4 duplicate audio
+- [ ] Open a dual take in review: exactly ONE audible stream (no overlapping/echo audio). Inspect the
+      MP4s independently (one AAC track each). Test portrait+landscape, switching, reopen, headphones
+      + speakers. Recording audio is unchanged (record a take and listen).
+
+### P5 zoom guide map
+- [ ] At 5/10/15/30/50/100×: a wide overview appears upper-right with a yellow box that shrinks with
+      zoom and MOVES with pans/tilts (real framing, not a centered box). Rotate / switch camera /
+      toggle stabilization: the box stays correct. The overview is the real wide scene.
+
+### P6 level
+- [ ] Compare to a trusted level reference in portrait AND landscape; 90°/180° transitions read
+      correctly; no jumps when pointing up/down (shows "—"); smooth intentional rotation; numeric
+      angle matches; green at level.
+
+### P7 clipping
+- [ ] PiP mini over the live main preview: rounded corners reveal the main preview (no black wedges).
+      Split panels: clean rounded corners. No stretching/content loss; circles stay circular. Verify
+      no black frames on PiP/Split toggle (TextureView mini).
+
+### P8 resizable PiP
+- [ ] Pinch the mini to resize (aspect preserved), single-finger drag to move, double-tap to reset.
+      Stays on-screen, never covers zoom bar/Record. Size+position persist across mode + orientation.
+
+### P9 independent Front/Back aspects
+- [ ] Cycle the aspect pill: Back 9:16·Front 16:9 and Back 16:9·Front 9:16, in PiP AND Split, both
+      orientations. Neither camera distorts the other. Recorded files keep their configured format.
+
+### P10 genuine 1080p60
+- [ ] On a 60 fps-capable phone: 1080p60 is offered; the MP4 reports true 60 fps (ffprobe), sustained
+      rate, no duplicated 30 fps frames, audio synced. On a non-capable phone: honest 30 fps fallback
+      with a reason; 4K60/dual-4K60 never advertised unless supported.
+
+### P11 regression
+- [ ] Mic audio + A/V sync, both audio tracks, manual responsiveness + slider direction, manual focus,
+      mirror preview, 4K UI responsiveness, zoom controls, PiP/Split switching, lifecycle, orientation,
+      finalization — all still work. Recording and playback audio remain independent.
 
 ## Known limits to confirm are graceful (not crashes)
 - MP4 after process crash → orphaned pending items cleaned on next launch (no corrupt gallery file).

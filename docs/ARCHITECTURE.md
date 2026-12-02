@@ -133,7 +133,34 @@ Camera2 (front, concurrent mode) ──SurfaceTexture(OES)─┤
   `focusProgress`; `FocusMapping.diopters` maps near(0)→far(1) onto [minFocusDistance..0]; applied in
   `CameraEngine.applyManual` via `CONTROL_AF_MODE_OFF` + `LENS_FOCUS_DISTANCE`. AF↔MF only rebuilds the
   repeating request (no session restart). Tap-to-focus shows a transient Compose `FocusRing`.
-- **Zoom tracker**: `ZoomModel.trackerFraction` = true 1/zoom (floored for visibility); GL draws a
-  proportional yellow rect + dark halo + crosshair; `ZoomTrackerFrame` (Compose) rounds the inset corners.
+- **Zoom guide map (Iter15)**: `GuideMap.effectiveCrop` derives the yellow rect from the REAL sampler
+  chain (guard inset, digital zoom, EIS warp, roll AABB, cover-clip + overscan, overview cover-fit), so
+  it shrinks with zoom and moves with actual framing. The wide overview is genuine (hardware pinned at
+  min while the map is active; digital zoom on the same texture). GL draws rect + dark halo + crosshair;
+  `ZoomTrackerFrame` (Compose) rounds the inset corners. The old centered `ZoomModel.trackerRect` was removed.
 - **Recording safety**: start blocked while STOPPING; automatic clean stop+save when estimated remaining
   storage <= 5s (non-timelapse).
+
+## Iteration 15 additions (2026-12-01)
+
+- **Start sync (`domain/StartSync.kt`, `record/Muxer.kt`)**: `PtsAnchor` re-anchors the muxer origin to
+  the first WRITTEN video sample; video+audio shifted by that constant (no stretching), audio lead-in
+  trimmed. GL `beginRecording`/`endRecording` attach encoder windows + clock atomically; the clock only
+  advances when an encoder window is valid. Fixes the 4K fast-forwarded opening (encoder warmup lag).
+- **Tap-to-focus (`domain/GuideMap.kt`)**: `tapToSensor` maps a preview tap through the live sampler
+  chain (zoom/warp/roll/guard/cover/rotation) to sensor AF/AE coords; `RenderThread.backBakedRotation`
+  exposes the HAL baked-rotation flag for parity. `CameraEngine.tapFocus` is a one-shot AF trigger.
+- **Level (`domain/LevelMath.kt`)**: gravity-projection roll from the rotation matrix (no gimbal lock),
+  display-rotation remap, angle-wrapping low-pass; published via `EisWarp.levelRollDeg`/`levelValid`,
+  independent of the EIS warp. Numeric readout in `PreviewGuides`.
+- **Preview clipping**: slot B (PiP mini / second Split panel) is a `TextureView` with a rounded
+  `clipToOutline` (true content clipping); slot A stays a `SurfaceView`. `PreviewFrame.fillCorners`
+  distinguishes them.
+- **Resizable PiP (`domain/PipMath.kt`)**: pinch-resize + drag (one transform detector), double-tap
+  reset; `pipScale`/`pipOffsetX/Y` in `CameraUiState` persist across mode/orientation; bounded + clamped.
+- **Independent Front/Back aspects (`domain/FrontBackAspect.kt`)**: per-camera PREVIEW aspect in PiP +
+  Split; recording format unchanged. Cycle pill in `BottomControls`.
+- **1080p60 detection**: `CapabilityProbe` probes every output size and checks fps across all qualifying
+  sizes; AE FPS range locked; `FormatSelection` downgrades honestly.
+- **Playback lifecycle**: `ReviewViewModel.pausePlayback`/`stopAndRelease` + `ReviewScreen` lifecycle
+  observer release players on leave; secondary player muted (single audible stream).

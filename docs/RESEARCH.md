@@ -101,3 +101,23 @@ Substitutes users have today: shoot twice (loses the moment), shoot 4:3 and crop
 4. **Concurrent mode thermal cost**: two sensors + two encoders → force HD/30, monitor thermal.
 5. **Timestamp sync** across two muxers + audio: single t0 from first camera frame; pause
    offsets accumulated; timelapse uses synthetic PTS and no audio.
+
+## 6. Iteration 15 root-cause research (2026-12-01)
+
+- **4K fast-forwarded opening**: not main-thread lag. The encoder's first *encoded* frame lags the GL
+  time origin during 4K warmup, so the first muxed video PTS is large while audio starts near 0 — an
+  initial A/V offset players render as fast-forward/skip. Fix: re-anchor the muxer origin to the first
+  written video sample (`PtsAnchor`), shift video+audio by that constant, gate the GL clock on encoder
+  validity. Reference: Android MediaCodec surface-input encoders may drop/lag startup frames; MediaMuxer
+  requires all tracks before `start()` and cannot add tracks afterward.
+- **Duplicate review audio**: two `MediaPlayer`s started together; each MP4 has one AAC track, so the
+  duplication is playback-side. Fix: mute the secondary player. Recording audio pipeline untouched.
+- **Level gimbal lock**: `SensorManager.getOrientation` roll degenerates near pitch ±90°. A gravity
+  projection onto the screen plane (`atan2(-R[6], R[7])` from the rotation-vector matrix) is robust at
+  all pitches; remap by display rotation for portrait/landscape parity.
+- **Guide map**: a centered `1/zoom` box offset by gyro is not real tracking. The effective crop must be
+  derived from the actual sampler chain (guard inset, digital zoom, EIS warp, roll, cover-clip, overview
+  cover-fit). The single-texture wide overview is genuine because hardware zoom is pinned at min while
+  the map is active — no second stream needed.
+- **1080p60 false denial**: probing only the largest output size (a 30 fps 4:3 buffer) masks a 60 fps
+  1080p buffer; probe every size's `getOutputMinFrameDuration` and check fps across all qualifying sizes.

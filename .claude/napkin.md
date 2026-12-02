@@ -292,6 +292,40 @@ Confirmed root causes + fixes (commits 6004626, 09f2dcc, 58398f6, +reliability/d
 - Constraints: no new deps/streams; PR#2 kept open (no merge/release). NOT device-verified: audio audibility/
   sync, tracker feel, 4K timings, slider feel -> docs/TESTING.md checklist. commits 60b307c, 2ebae04, +docs.
 
+## Iteration 15 — camera intelligence/playback/recording/viewfinder (2026-12-01), PR#2 open, 149 local tests
+1. **P4 duplicate audio**: ReviewViewModel started BOTH MediaPlayers audible -> same scene audio twice.
+   Fix: secondary (landscape/front) player muted setVolume(0,0); one audible stream. Recording audio untouched.
+2. **P2 background playback**: players released only on new load()/onCleared. Fix: pausePlayback() (ON_PAUSE)
+   + stopAndRelease() (DisposableEffect onDispose): cancel ticker, release both, detach surfaces, reset loadedKey.
+   ReviewScreen LifecycleEventObserver + DisposableEffect. Navigation unchanged.
+3. **P3 4K fast-forward IN FILE**: encoder warmup lags/drops first frames -> first muxed video PTS large vs audio
+   near 0 -> A/V offset players render as fast-forward. Fix: Muxer PtsAnchor re-anchors origin to FIRST WRITTEN
+   video sample; shift video+audio by that constant (no stretch); trim audio lead-in. DualRecorder monotonic PTS
+   guard (+1us on duplicate). GL beginRecording attaches windows+clock atomically; clock advances only when an
+   encoder window isValid. Instrumentation TwinTakeRec: per-frame ts/pts/dUs, encoder first out, muxer origin/drops.
+   AudioCapture UNCHANGED. before/after table in AUDIT-15 is SCHEMATIC (no device).
+4. **P5 guide map**: GuideMap.effectiveCrop = REAL sampler chain (guard inset, glScale, EIS warp, roll AABB, cover
+   clip+overscan, overview cover-fit). Wide overview genuine (hw=min while map active, digital on same texture).
+   Removed rejected ZoomModel.trackerRect + test. RenderParams trackerCenter/Aspect/ZoomFraction DELETED. 4px floor.
+5. **P1 AF**: tapFocus one-shot AF_TRIGGER via capture() then repeating IDLE (was START in repeating -> hunting);
+   skip during ACTIVE/PASSIVE_SCAN; respect CONTROL_MAX_REGIONS_AF (new probe). tapFocusPreview uses GuideMap.tapToSensor
+   (live crop+zoom+warp+rotation, real panel aspect) not file crop. RenderThread.backBakedRotation exposed for HAL parity.
+6. **P6 level**: LevelMath gravity-projection roll atan2(-R[6],R[7]) (no getOrientation gimbal lock), null near
+   face-up/down; forDisplay remap quarterTurns*90+displayRot; angle-wrapping low-pass tau 0.08; numeric readout.
+   GyroStabilizer publishes levelRoll/levelValid separate from EIS. EisWarp.levelValid added.
+7. **P7 clipping**: slot B (mini/panel) now TextureView + clipToOutline rounded (TRUE content clip, corners reveal
+   main preview); PreviewFrame fillCorners=false for B. Slot A stays SurfaceView. GL/encoders unchanged.
+8. **P8 resizable PiP**: one detectTransformGestures (drag+pinch), double-tap reset; PipMath scale 0.6-2.2, width
+   cap 0.70 stage; pipScale/pipOffsetX/Y in VM persist mode/orientation; miniGeo clamps on-screen.
+9. **P9 independent aspects**: FrontBackAspect {BOTH_PORTRAIT,FRONT_WIDE,BACK_WIDE}; backAspect/frontAspect; PiP main=
+   backAspect, mini=frontAspect; Split mixed reuses stackedGeo (swap for BACK_WIDE). PREVIEW-ONLY; recording format
+   unchanged. Cycle pill in BottomControls (onCycleAspect).
+10. **P10 1080p60**: CapabilityProbe probes ALL sizes (was take(12)); streamFpsCaps anySizeFps across qualifying sizes
+    (was largest-only false denial). AE FPS lock + FormatSelection honest fallback already present.
+- Constraints: no new deps/streams; PR#2 open (no merge/release). NO device/emulator: ALL hardware claims [needs device];
+  P3 before/after is schematic. TextureView mini latency + level remap sign need device confirm. commits 5cb5de8,
+  9652eb7, 19ec546, +docs. 149 tests (+GuideMap/StartSync/LevelMath/PipMath/FrontBackAspect, -ZoomTrackerRect).
+
 ## Domain Behavior Guardrails
 1. **[2026-12-01] Dual-format crop rule (ContentCam parity)**: portrait = full sensor height,
    width=height×9/16; landscape = full sensor width, height=width×9/16. Neither is a crop of the
@@ -309,6 +343,9 @@ Confirmed root causes + fixes (commits 6004626, 09f2dcc, 58398f6, +reliability/d
 5. **[2026-12-01] Timestamps: t0 = first camera frame (CLOCK_MONOTONIC); audio PTS from
    AudioRecord clock − t0 − pausedDuration; timelapse = synthetic PTS, no audio.**
    Do instead: route all PTS math through `record/DualRecorder.kt` helpers; test in domain.
+   **[Iter15] The GL clock advances only when an encoder window is valid; the Muxer re-anchors the
+   origin to the FIRST WRITTEN video sample (PtsAnchor) and shifts video+audio by that constant
+   (never stretch). Keep `domain/StartSync.kt` pure + tested; do not discard real motion to hide startup.**
 
 ## Architecture Conventions
 1. **[2026-12-01] Single `:app` module, manual DI (`AppContainer`), no Hilt/nav/ExoPlayer.**
