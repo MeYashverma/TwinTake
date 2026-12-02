@@ -26,11 +26,11 @@ class TimeFormatTest {
 
     @Test
     fun storageDuration() {
-        assertEquals("5h 54min", TimeFormat.storageDuration(5 * 3600 + 54 * 60))
+        assertEquals("5h 54 min", TimeFormat.storageDuration(5 * 3600 + 54 * 60))
         assertEquals("48 min", TimeFormat.storageDuration(48 * 60))
         assertEquals("<1 min", TimeFormat.storageDuration(30))
         assertEquals("<1 min", TimeFormat.storageDuration(0))
-        assertEquals("1h 0min", TimeFormat.storageDuration(3600))
+        assertEquals("1h 0 min", TimeFormat.storageDuration(3600))
     }
 
     @Test

@@ -1,6 +1,8 @@
 package com.twintake.camera.domain
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OrientationTest {
@@ -14,41 +16,48 @@ class OrientationTest {
     )
 
     @Test
-    fun standardFlipHasNoRotation() {
-        assertEquals(0, Orientation.stRotationDegrees(flipSt()))
-        // Stride scale on the diagonal must not be mistaken for rotation.
-        assertEquals(0, Orientation.stRotationDegrees(flipSt(sx = 1f, sy = 0.98f)))
+    fun standardFlipHasNoBakedRotation() {
+        assertFalse(Orientation.stHasBakedRotation(flipSt()))
+        // Stride scale on the diagonal must not be mistaken for a baked rotation.
+        assertFalse(Orientation.stHasBakedRotation(flipSt(sx = 1f, sy = 0.98f)))
     }
 
     @Test
     fun preRotatedBufferIsDetected() {
-        // u-axis mapped to vertical => a ~ 0, b dominant (90 deg pre-rotation).
+        // Off-diagonal terms dominate => the ST transform already carries a 90/270 rotation.
         val st = floatArrayOf(
             0f, 1f, 0f, 0f,
             -1f, 0f, 0f, 0f,
             0f, 0f, 1f, 0f,
             0f, 0f, 0f, 1f,
         )
-        assertEquals(90, Orientation.stRotationDegrees(st))
+        assertTrue(Orientation.stHasBakedRotation(st))
+        val st270 = floatArrayOf(
+            0f, -1f, 0f, 0f,
+            1f, 0f, 0f, 0f,
+            0f, 0f, 1f, 0f,
+            0f, 0f, 0f, 1f,
+        )
+        assertTrue(Orientation.stHasBakedRotation(st270))
     }
 
     @Test
-    fun effectiveRotationRemovesAlreadyApplied() {
-        // Standard device: desired 90, ST applies 0 -> 90.
-        assertEquals(90, Orientation.effectiveRotation(90, 0))
-        // Pre-rotating device: desired 90, ST already applied 90 -> 0 (no double rotation).
-        assertEquals(0, Orientation.effectiveRotation(90, 90))
-        assertEquals(270, Orientation.effectiveRotation(0, 90))
-        assertEquals(180, Orientation.effectiveRotation(90, 270))
+    fun appliedRotationSkipsSensorWhenBaked() {
+        // Standard device: apply the desired upright rotation.
+        assertEquals(90, Orientation.appliedRotation(90, stHasBaked = false, calibration = 0))
+        // Pre-rotating device: ST already upright -> add nothing (this fixes the 180° preview).
+        assertEquals(0, Orientation.appliedRotation(90, stHasBaked = true, calibration = 0))
+        assertEquals(0, Orientation.appliedRotation(270, stHasBaked = true, calibration = 0))
+        // Calibration always applies on top, even when baked.
+        assertEquals(90, Orientation.appliedRotation(90, stHasBaked = true, calibration = 90))
+        assertEquals(180, Orientation.appliedRotation(90, stHasBaked = false, calibration = 90))
+        assertEquals(0, Orientation.appliedRotation(270, stHasBaked = false, calibration = 90))
     }
 
     @Test
     fun displayRotationIsIncluded() {
-        // Portrait-locked display (0 deg) leaves the gravity-based result unchanged.
         assertEquals(90, CropGeometry.outputRotation(90, front = false, quarterTurns = 0, displayRotationDeg = 0))
-        // A display rotated 90 deg clockwise reduces the back-camera correction by 90.
         assertEquals(0, CropGeometry.outputRotation(90, front = false, quarterTurns = 0, displayRotationDeg = 90))
-        // Front camera adds the display rotation.
         assertEquals(0, CropGeometry.outputRotation(270, front = true, quarterTurns = 0, displayRotationDeg = 90))
     }
 }

@@ -23,10 +23,11 @@ data class RenderParams(
     val frontBackMode: Boolean = false,
     val frontMirror: Boolean = true,
     val frontRotation: Int = 270,
-    // Single Lens shows one full-screen viewfinder (full sensor + crop guides drawn in Compose);
-    // Front/Back shows two side-by-side panels. Encoders always get their exact crops.
-    val previewFullScreen: Boolean = true,
+    // Per-device rotation calibration (deg), always applied on top of the computed orientation.
+    val rotationOffset: Int = 0,
     // Preview-only wide-angle zoom tracker shown past the zoom threshold.
     val trackerActive: Boolean = false,
     val trackerZoomFraction: Float = 1f,   // 1/zoom: size of the zoomed region inside the wide feed
+    // PiP expand/swap: B becomes the main view; the tracker follows the main surface.
+    val previewSwapped: Boolean = false,
 )

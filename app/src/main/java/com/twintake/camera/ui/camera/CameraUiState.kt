@@ -10,6 +10,9 @@ import com.twintake.camera.domain.ZoomRange
 import com.twintake.camera.record.AudioLevel
 import com.twintake.camera.record.RecorderState
 
+/** Viewfinder layout: PiP (full-screen main + floating mini) or Split (two centered panels). */
+enum class PreviewLayout { PIP, SPLIT }
+
 /** A playable reference to a recorded file (MediaStore uri or app-private path). */
 data class MediaRef(val uri: String?, val path: String?)
 
@@ -26,6 +29,8 @@ data class CameraUiState(
     val disabledOptions: Map<String, String> = emptyMap(),
     val formatNotes: List<String> = emptyList(),
     val lensMode: LensMode = LensMode.SINGLE,
+    val layout: PreviewLayout = PreviewLayout.PIP,
+    val previewSwapped: Boolean = false,
     val facingFront: Boolean = false,
     val zoom: Float = 1f,
     val zoomRange: ZoomRange = ZoomRange(1f, 100f),

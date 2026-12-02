@@ -11,9 +11,9 @@ import kotlin.math.sin
  * output-orientation rotation + horizon roll about the crop center, optional mirror, digital-zoom
  * scale, EIS shift, then the SurfaceTexture's own buffer transform.
  *
- * Rotation convention: positive degrees rotate sampling counter-clockwise in GL texture space;
- * the SurfaceTexture matrix supplies the buffer Y-flip. Sign may need a per-device-class flip
- * after on-device verification (see docs/TESTING.md) — the structure is orientation-agnostic.
+ * Rotation convention: positive degrees rotate the image clockwise on screen. The SurfaceTexture
+ * matrix supplies the buffer Y-flip (the quad UVs are standard 0..1, no manual `1 - v`). When the
+ * ST matrix already contains the sensor orientation (pre-rotating HAL) we do NOT add it again.
  */
 object TexTransform {
 
@@ -27,10 +27,11 @@ object TexTransform {
         rollDeg: Float,
         mirror: Boolean,
         eisInset: Float = 0f,
+        calibration: Int = 0,
     ): FloatArray {
-        // Remove any rotation the SurfaceTexture transform already applies (pre-rotating HALs),
-        // so standard and pre-rotated devices both end up upright. Horizon roll is added on top.
-        val upright = Orientation.effectiveRotation(rotationDeg, Orientation.stRotationDegrees(st))
+        // Use the ST transform as-is when it already carries the sensor orientation; otherwise apply
+        // the desired upright rotation. The user calibration offset is always added. Horizon roll on top.
+        val upright = Orientation.appliedRotation(rotationDeg, Orientation.stHasBakedRotation(st), calibration)
         val theta = Math.toRadians((upright + rollDeg).toDouble())
         val c = cos(theta).toFloat()
         val s = sin(theta).toFloat()

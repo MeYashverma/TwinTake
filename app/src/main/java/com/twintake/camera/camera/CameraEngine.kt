@@ -3,6 +3,7 @@ package com.twintake.camera.camera
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Rect
+import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
@@ -60,9 +61,17 @@ class CameraEngine(
     private var aeAfLock = false
     private var lastResult: CaptureResult? = null
     private var opened = false
+    private val lock = Any()
+    @Volatile private var isClosing = false
+    // Set when the device drops (disconnect/error) so the ViewModel re-opens on next resume.
+    @Volatile var needsReopen = false
+        private set
 
     var onError: ((String) -> Unit)? = null
     var onOpened: (() -> Unit)? = null
+
+    /** True when the primary session is configured and not being torn down. */
+    val isSessionActive: Boolean get() = synchronized(lock) { backSession != null && !isClosing }
 
     fun start() {
         thread = HandlerThread("TwinTake-Camera").apply { start() }
@@ -71,22 +80,29 @@ class CameraEngine(
 
     @SuppressLint("MissingPermission")
     fun open(lensMode: LensMode, facingFront: Boolean, streamSize: Size, fps: Int, stabilization: Boolean) {
-        closeInternal()
-        this.streamSize = streamSize
-        this.fps = fps
-        this.stabilization = stabilization
-        val primary = if (facingFront) caps.front else caps.back
-        if (primary == null) { onError?.invoke("No camera available"); return }
-        lens = primary
-        render.setBufferSize(streamSize.width, streamSize.height)
-        backSurface = render.awaitInputSurface()
-
-        if (lensMode == LensMode.FRONT_BACK && caps.hasConcurrent && Build.VERSION.SDK_INT >= 30) {
-            frontSurface = render.frontInputSurface()
-            openDevice(caps.back!!.id, isFront = false)
-            openDevice(caps.front!!.id, isFront = true)
-        } else {
-            openDevice(primary.id, isFront = facingFront)
+        if (!::handler.isInitialized) return
+        // Serialize open/close on the camera thread so a resume can never race a pause.
+        handler.post {
+            synchronized(lock) {
+                closeInternalLocked()
+                isClosing = false
+                needsReopen = false
+                this.streamSize = streamSize
+                this.fps = fps
+                this.stabilization = stabilization
+                val primary = if (facingFront) caps.front else caps.back
+                if (primary == null) { onError?.invoke("No camera available"); return@synchronized }
+                lens = primary
+                render.setBufferSize(streamSize.width, streamSize.height)
+                backSurface = render.awaitInputSurface()
+                if (lensMode == LensMode.FRONT_BACK && caps.hasConcurrent && Build.VERSION.SDK_INT >= 30) {
+                    frontSurface = render.frontInputSurface()
+                    openDevice(caps.back!!.id, isFront = false)
+                    openDevice(caps.front!!.id, isFront = true)
+                } else {
+                    openDevice(primary.id, isFront = facingFront)
+                }
+            }
         }
     }
 
@@ -95,20 +111,37 @@ class CameraEngine(
         try {
             manager.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
-                    if (isFront) { frontDevice = camera; createSession(camera, frontSurface!!, front = true) }
-                    else { backDevice = camera; createSession(camera, backSurface!!, front = false) }
+                    if (isClosing) { camera.close(); return }
+                    if (isFront) { frontDevice = camera; frontSurface?.let { createSession(camera, it, front = true) } }
+                    else { backDevice = camera; backSurface?.let { createSession(camera, it, front = false) } }
                 }
-                override fun onDisconnected(camera: CameraDevice) { camera.close(); onError?.invoke("Camera disconnected") }
+                override fun onDisconnected(camera: CameraDevice) {
+                    // Clean release; flag for re-init when the app regains focus. No scary error spam.
+                    handler.post { synchronized(lock) { releaseDeviceLocked(camera, isFront) } }
+                }
                 override fun onError(camera: CameraDevice, error: Int) {
-                    camera.close()
-                    onError?.invoke("Camera error ($error)")
+                    handler.post { synchronized(lock) { releaseDeviceLocked(camera, isFront) } }
                 }
             }, handler)
         } catch (e: SecurityException) {
             onError?.invoke("Camera permission needed")
+        } catch (e: CameraAccessException) {
+            needsReopen = true
         } catch (e: Exception) {
             onError?.invoke("Couldn't open camera: ${e.message}")
         }
+    }
+
+    /** Tear down one device after disconnect/error and arm a reopen on next resume. */
+    private fun releaseDeviceLocked(camera: CameraDevice, isFront: Boolean) {
+        runCatching { camera.close() }
+        if (isFront) {
+            runCatching { frontSession?.close() }; frontSession = null; frontBuilder = null; frontDevice = null
+        } else {
+            runCatching { backSession?.close() }; backSession = null; backBuilder = null; backDevice = null
+            opened = false
+        }
+        needsReopen = true
     }
 
     private fun createSession(camera: CameraDevice, surface: Surface, front: Boolean) {
@@ -122,14 +155,18 @@ class CameraEngine(
             val config = SessionConfiguration(SessionConfiguration.SESSION_REGULAR, listOf(output), executor,
                 object : CameraCaptureSession.StateCallback() {
                     override fun onConfigured(session: CameraCaptureSession) {
-                        if (front) { frontSession = session; frontBuilder = builder; applyFrontDefaults(builder) }
-                        else { backSession = session; backBuilder = builder; applyBackDefaults(builder) }
-                        repeat(front)
-                        if (!front && !opened) { opened = true; onOpened?.invoke() }
-                        if (front && backSession != null && !opened) { opened = true; onOpened?.invoke() }
+                        synchronized(lock) {
+                            if (isClosing) { runCatching { session.close() }; return }
+                            if (front) { frontSession = session; frontBuilder = builder; applyFrontDefaults(builder) }
+                            else { backSession = session; backBuilder = builder; applyBackDefaults(builder) }
+                            repeat(front)
+                            if (!front && !opened) { opened = true; onOpened?.invoke() }
+                            if (front && backSession != null && !opened) { opened = true; onOpened?.invoke() }
+                        }
                     }
                     override fun onConfigureFailed(session: CameraCaptureSession) {
-                        onError?.invoke("Couldn't configure the camera session")
+                        runCatching { session.close() }
+                        if (!isClosing) onError?.invoke("Couldn't configure the camera session")
                     }
                 })
             runCatching { config.setSessionParameters(builder.build()) }
@@ -231,16 +268,29 @@ class CameraEngine(
     }
 
     private fun repeat(front: Boolean) {
-        try {
-            if (front) {
-                val b = frontBuilder ?: return
-                frontSession?.setRepeatingRequest(b.build(), null, handler)
-            } else {
-                val b = backBuilder ?: return
-                backSession?.setRepeatingRequest(b.build(), captureCallback, handler)
+        // Guard every repeating-request update (zoom / manual / focus) against a closing/closed
+        // session so teardown never throws "Session has been closed; further changes are illegal".
+        if (isClosing) return
+        synchronized(lock) {
+            if (isClosing) return
+            try {
+                if (front) {
+                    val s = frontSession ?: return
+                    val b = frontBuilder ?: return
+                    s.setRepeatingRequest(b.build(), null, handler)
+                } else {
+                    val s = backSession ?: return
+                    val b = backBuilder ?: return
+                    s.setRepeatingRequest(b.build(), captureCallback, handler)
+                }
+            } catch (e: IllegalStateException) {
+                // Session already closed (pause/disconnect) — expected, not an error to surface.
+                needsReopen = true
+            } catch (e: CameraAccessException) {
+                needsReopen = true
+            } catch (e: Exception) {
+                onError?.invoke("Capture failed: ${e.message}")
             }
-        } catch (e: Exception) {
-            onError?.invoke("Capture failed: ${e.message}")
         }
     }
 
@@ -305,8 +355,12 @@ class CameraEngine(
         }
     }
 
-    private fun closeInternal() {
+    /** Must be called under [lock] on the camera thread. Stops repeating, then closes session+device. */
+    private fun closeInternalLocked() {
+        isClosing = true
         opened = false
+        runCatching { backSession?.stopRepeating() }
+        runCatching { frontSession?.stopRepeating() }
         runCatching { backSession?.close() }
         runCatching { frontSession?.close() }
         runCatching { backDevice?.close() }
@@ -318,7 +372,7 @@ class CameraEngine(
     }
 
     fun close() {
-        if (::handler.isInitialized) handler.post { closeInternal() }
+        if (::handler.isInitialized) handler.post { synchronized(lock) { closeInternalLocked() } }
     }
 
     fun release() {

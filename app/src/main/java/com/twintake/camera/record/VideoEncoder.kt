@@ -37,6 +37,11 @@ class VideoEncoder(
             setInteger(MediaFormat.KEY_BIT_RATE, bitRate)
             setInteger(MediaFormat.KEY_FRAME_RATE, fps)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            // The GL pipeline already bakes the upright orientation into the pixels (sensor orientation
+            // + display rotation + front mirror, or the SurfaceTexture's pre-baked rotation). The stored
+            // frame is therefore display-ready, so the MP4 rotation hint MUST be 0 — a non-zero value
+            // would make players rotate the already-upright video a second time (sideways/upside-down).
+            setInteger(MediaFormat.KEY_ROTATION, 0)
         }
         codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         inputSurface = codec.createInputSurface()

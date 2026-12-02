@@ -70,6 +70,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     private var streamH = 1440
     private var started = false
     private var pendingReview: ReviewPayload? = null
+    private var thermalGraceUntilMs = 0L
+    @Volatile private var appInForeground = true
+    @Volatile private var closedByPause = false
 
     init {
         viewModelScope.launch {
@@ -126,6 +129,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         gyro = GyroStabilizer(getApplication())
         thermal = ThermalMonitor(getApplication())
         thermal.onStatus = { status -> onThermal(status) }
+        // Never nag on a cold launch: suppress the banner for the first few seconds (safety still acts).
+        thermalGraceUntilMs = System.currentTimeMillis() + 8_000
         thermal.start(Executors.newSingleThreadExecutor())
         setupOrientation()
         started = true
@@ -154,6 +159,13 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     private var previewASurface: android.view.Surface? = null
     private var previewBSurface: android.view.Surface? = null
 
+    /** A = portrait/back crop, B = landscape (Single) or front (Front/Back). */
+    fun setPreviewSurfaces(a: android.view.Surface?, b: android.view.Surface?) {
+        previewASurface = a
+        previewBSurface = b
+        render.setPreviewSurfaces(a, b)
+    }
+
     fun attachPreviewA(surface: android.view.Surface?) {
         previewASurface = surface
         render.setPreviewSurfaces(previewASurface, previewBSurface)
@@ -164,9 +176,42 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         render.setPreviewSurfaces(previewASurface, previewBSurface)
     }
 
+    /** Layout Switcher: PiP (full-screen + floating mini) <-> Split (two centered panels). */
+    fun toggleLayout() {
+        _state.update { it.copy(layout = if (it.layout == PreviewLayout.PIP) PreviewLayout.SPLIT else PreviewLayout.PIP) }
+    }
+
+    /** Expand/swap the PiP mini into the main view (and vice versa). */
+    fun swapPreview() = _state.update { it.copy(previewSwapped = !it.previewSwapped) }
+
     fun setPermission(granted: Boolean) {
         _state.update { it.copy(hasPermission = granted) }
         if (granted && started && _state.value.recorderState == RecorderState.IDLE) openCamera()
+    }
+
+    // ---- Activity lifecycle: open on resume, close on pause, auto-recover after a drop ----
+
+    fun onActivityResume() {
+        appInForeground = true
+        if (!started) return
+        // Re-open only after a pause/close or a device drop — never during the initial open, which
+        // setupEngine already started (probing session state here would race the first configuration).
+        if (closedByPause || engine.needsReopen) {
+            closedByPause = false
+            if (_state.value.hasPermission && _state.value.recorderState == RecorderState.IDLE) {
+                _state.update { it.copy(cameraError = null) }
+                openCamera()
+            }
+        }
+    }
+
+    fun onActivityPause() {
+        appInForeground = false
+        if (!started) return
+        if (_state.value.recorderState != RecorderState.IDLE) stopRecording()
+        engine.close()
+        gyro.stop()
+        closedByPause = true
     }
 
     private fun openCamera() {
@@ -438,7 +483,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     // ---- Thermal ----
 
     private fun onThermal(status: Int) {
-        val banner = ThermalMonitor.message(status).ifEmpty { null }
+        // Suppress the banner during the cold-launch grace window; safety fallbacks still apply.
+        val inGrace = System.currentTimeMillis() < thermalGraceUntilMs
+        val banner = if (inGrace) null else ThermalMonitor.message(status).ifEmpty { null }
         _state.update { it.copy(thermalBanner = banner) }
         if (ThermalMonitor.needsSafeStop(status) && _state.value.isRecording) {
             stopRecording()
@@ -457,6 +504,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         tickerJob = viewModelScope.launch {
             var storageTick = 0
             while (true) {
+                // Idle while backgrounded (camera closed) to avoid wasted CPU / heat.
+                if (!appInForeground) { delay(250); continue }
                 val s = _state.value
                 // Smooth zoom toward target.
                 displayZoom += (targetZoom - displayZoom) * 0.25f
@@ -480,9 +529,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 val turns = s.quarterTurns
                 val displayRot = displayRotationDeg()
                 val sensorOrientation = lens?.sensorOrientation ?: 90
-                val offset = s.settings.rotationOffset
-                val rot = (CropGeometry.outputRotation(sensorOrientation, primaryFront, turns, displayRot) + offset) % 360
-                val frontRot = (CropGeometry.outputRotation(c?.front?.sensorOrientation ?: 270, true, turns, displayRot) + offset) % 360
+                val rot = CropGeometry.outputRotation(sensorOrientation, primaryFront, turns, displayRot)
+                val frontRot = CropGeometry.outputRotation(c?.front?.sensorOrientation ?: 270, true, turns, displayRot)
                 render.params = RenderParams(
                     sensorW = streamW, sensorH = streamH,
                     portraitCrop = CropGeometry.portraitCrop(streamW, streamH, turns),
@@ -497,9 +545,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     frontBackMode = frontBack,
                     frontMirror = s.settings.mirrorFront,
                     frontRotation = frontRot,
-                    previewFullScreen = !frontBack,
+                    rotationOffset = s.settings.rotationOffset,
                     trackerActive = ZoomModel.showPipTracker(displayZoom) && !frontBack,
                     trackerZoomFraction = 1f / displayZoom.coerceAtLeast(1f),
+                    previewSwapped = s.previewSwapped,
                 )
                 _state.update {
                     it.copy(

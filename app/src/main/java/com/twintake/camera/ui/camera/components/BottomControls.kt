@@ -14,10 +14,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Splitscreen
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -31,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import com.twintake.camera.domain.LensMode
 import com.twintake.camera.domain.TimeFormat
 import com.twintake.camera.ui.camera.CameraUiState
+import com.twintake.camera.ui.camera.PreviewLayout
 import com.twintake.camera.ui.components.HudIconButton
 import com.twintake.camera.ui.theme.CameraSurface
 import com.twintake.camera.ui.theme.HudNumberStyle
@@ -39,7 +42,11 @@ import com.twintake.camera.ui.theme.OnCamera
 import com.twintake.camera.ui.theme.RecordRed
 import com.twintake.camera.ui.theme.TimerStyle
 
-/** Storage estimate, shutter, manual toggle, last-take review, and the lens-mode toggle. */
+/**
+ * Shutter row + lens-mode toggle. The Layout Switcher sits immediately right of the Record button,
+ * between Record and the Projects/library icon, and toggles PiP <-> Split in both camera modes.
+ * The remaining-recording-time estimate floats just above the row.
+ */
 @Composable
 fun BottomControls(
     state: CameraUiState,
@@ -48,6 +55,7 @@ fun BottomControls(
     onManual: () -> Unit,
     onLastReview: () -> Unit,
     onLensMode: (LensMode) -> Unit,
+    onToggleLayout: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -55,31 +63,38 @@ fun BottomControls(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (!state.isRecording) {
-            Text(
-                text = if (state.storageLabel.isNotEmpty()) "${state.storageLabel} left" else "",
-                style = HudNumberStyle, color = Muted,
-            )
+        if (!state.isRecording && state.storageLabel.isNotEmpty()) {
+            Text(text = "${state.storageLabel} left", style = HudNumberStyle, color = Muted)
         }
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            HudIconButton(
-                icon = Icons.Outlined.PhotoLibrary, label = "Review last take",
-                onClick = onLastReview, enabled = state.lastTake != null && !state.isRecording,
-            )
+            // Left: manual controls (idle) or pause/resume (recording).
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (state.isRecording && !state.timelapseMode) {
+                    HudIconButton(
+                        icon = if (state.isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                        label = if (state.isPaused) "Resume" else "Pause", onClick = onPauseResume, active = true,
+                    )
+                } else {
+                    HudIconButton(
+                        icon = Icons.Filled.Tune, label = "Manual controls",
+                        onClick = onManual, active = state.manualDrawerOpen, enabled = !state.isRecording,
+                    )
+                }
+            }
             ShutterButton(state = state, onClick = onShutter)
-            if (state.isRecording && !state.timelapseMode) {
+            // Right: Layout Switcher (right of Record) then Projects/library icon.
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                 HudIconButton(
-                    icon = if (state.isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
-                    label = if (state.isPaused) "Resume" else "Pause", onClick = onPauseResume, active = true,
+                    icon = if (state.layout == PreviewLayout.PIP) Icons.Filled.Splitscreen else Icons.Filled.PictureInPictureAlt,
+                    label = if (state.layout == PreviewLayout.PIP) "Switch to split screen" else "Switch to picture-in-picture",
+                    onClick = onToggleLayout, active = state.layout == PreviewLayout.SPLIT,
                 )
-            } else {
                 HudIconButton(
-                    icon = Icons.Filled.Tune, label = "Manual controls",
-                    onClick = onManual, active = state.manualDrawerOpen, enabled = !state.isRecording,
+                    icon = Icons.Outlined.VideoLibrary, label = "Projects / last take",
+                    onClick = onLastReview, enabled = state.lastTake != null && !state.isRecording,
                 )
             }
         }

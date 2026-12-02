@@ -1,45 +1,50 @@
 package com.twintake.camera.domain
 
 import kotlin.math.abs
-import kotlin.math.atan2
-import kotlin.math.roundToInt
 
 /**
- * Orientation math for the GL preview + recordings.
+ * Orientation helpers for the GL preview + recordings.
  *
- * The desired upright rotation comes from SENSOR_ORIENTATION, LENS_FACING and the device/display
- * rotation (see [CropGeometry.outputRotation]). On the vast majority of Camera2 devices the camera
- * buffer is in sensor orientation and the SurfaceTexture transform is a pure Y-flip + scale, so we
- * apply the full desired rotation in the shader.
+ * The upright rotation is derived from SENSOR_ORIENTATION, LENS_FACING and the display/device
+ * rotation (see [CropGeometry.outputRotation]) and applied in the shader on top of the
+ * SurfaceTexture transform.
  *
- * A minority of HALs pre-rotate the buffer before it reaches the SurfaceTexture; on those the ST
- * transform itself carries a 90/180/270 rotation. Applying the full desired rotation on top would
- * double-rotate (the "sideways preview" seen on some phones). [stRotationDegrees] detects that case
- * from the transform matrix and [effectiveRotation] removes the already-applied part, so the same
- * code is upright on both standard and pre-rotating devices.
+ * IMPORTANT: on most Camera2 devices the buffer is in sensor orientation and the SurfaceTexture
+ * transform is a pure Y-flip + stride scale, so we apply the full desired rotation. But some HALs
+ * pre-rotate the buffer to display orientation, and the SurfaceTexture transform THEN ALREADY
+ * CONTAINS the sensor orientation. Adding SENSOR_ORIENTATION on top of that double-rotates the
+ * image (the upside-down / sideways preview seen on some phones). [stHasBakedRotation] detects that
+ * case from the transform's off-diagonal terms; when true we use the ST transform as-is and do NOT
+ * add the sensor rotation. The vertical flip is always left to the ST transform (the quad UVs are
+ * the standard 0..1 with no manual `1 - v`).
  */
 object Orientation {
 
     /**
-     * Clockwise rotation (degrees) that the SurfaceTexture transform already applies to the image.
+     * True when the SurfaceTexture transform already applies a rotation (a pre-rotating HAL), so the
+     * sensor orientation must NOT be added again.
      *
-     * For a standard buffer the ST linear part is diagonal (Y-flip + stride scale): off-diagonals
-     * are ~0, so this returns 0 and nothing changes. When a HAL pre-rotates the buffer the
-     * off-diagonal terms dominate; we recover the nearest right-angle rotation from the direction
-     * of the transformed u-axis.
+     * A pure flip/scale transform is diagonal (off-diagonals ~0). A baked 90/270 rotation makes the
+     * off-diagonal terms dominate the diagonal. We only treat it as baked when the off-diagonal
+     * magnitude clearly exceeds the diagonal, so normal stride scaling never triggers this.
      */
-    fun stRotationDegrees(st: FloatArray): Int {
+    fun stHasBakedRotation(st: FloatArray): Boolean {
         val a = st[0]; val b = st[1]; val c = st[4]; val d = st[5]
         val offDiag = maxOf(abs(b), abs(c))
         val diag = maxOf(abs(a), abs(d))
-        // Pure flip/scale (the normal case): never compensate.
-        if (offDiag <= diag || offDiag < 0.5f) return 0
-        val deg = Math.toDegrees(atan2(b.toDouble(), a.toDouble()))
-        return norm90((deg / 90.0).roundToInt() * 90)
+        return offDiag > diag && offDiag >= 0.5f
     }
 
-    /** Desired rotation minus whatever the ST transform already applied. */
-    fun effectiveRotation(desired: Int, stRotation: Int): Int = norm90(desired - stRotation)
+    /**
+     * The rotation to actually apply in the shader.
+     * @param desired upright rotation from sensor characteristics (deg, clockwise)
+     * @param stHasBaked whether the ST transform already contains the sensor orientation
+     * @param calibration user per-device offset (deg), always applied on top
+     */
+    fun appliedRotation(desired: Int, stHasBaked: Boolean, calibration: Int): Int {
+        val base = if (stHasBaked) 0 else desired
+        return norm(base + calibration)
+    }
 
-    private fun norm90(deg: Int): Int = ((deg % 360) + 360) % 360
+    private fun norm(deg: Int): Int = ((deg % 360) + 360) % 360
 }
