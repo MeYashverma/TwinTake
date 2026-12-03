@@ -96,6 +96,9 @@ import com.twintake.camera.ui.camera.components.ViewfinderCorners
 import com.twintake.camera.ui.camera.components.ZoomBar
 import com.twintake.camera.ui.components.Banner
 import com.twintake.camera.ui.components.HudIconButton
+import com.twintake.camera.ui.components.LocalIconRotation
+import androidx.compose.runtime.CompositionLocalProvider
+import com.twintake.camera.domain.UiOrientation
 import com.twintake.camera.ui.components.HudPill
 import com.twintake.camera.ui.components.liquidGlass
 import com.twintake.camera.ui.theme.CameraBlack
@@ -141,6 +144,9 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
     }
 
     TwinTakeTheme(forceDark = true) {
+      // P2: provide the per-control icon rotation from the stabilized device orientation. The layout reflows
+      // separately (UiLayout); each HUD glyph reads this and rotates individually — never the whole UI.
+      CompositionLocalProvider(LocalIconRotation provides UiOrientation.iconRotationDeg(state.quarterTurns)) {
         BoxWithConstraints(Modifier.fillMaxSize().background(CameraBlack)) {
             val density = LocalDensity.current
             val screenW = with(density) { maxWidth.toPx() }
@@ -301,6 +307,7 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
                 )
             }
         }
+      }
 
         if (state.projectSheetOpen) ProjectSheet(state, viewModel::selectProject, viewModel::createProject, viewModel::toggleProjectSheet)
         if (state.teleprompterSheetOpen) TeleprompterSheet(state, viewModel::saveTeleprompter, viewModel::toggleTeleprompterSheet)
