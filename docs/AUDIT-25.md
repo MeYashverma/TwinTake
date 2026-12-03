@@ -12,6 +12,26 @@
 
 ---
 
+## 0. REVISION after on-device feedback (supersedes the original P2 / P3 below)
+
+The user tested on the CPH2731 and gave two directives; both are implemented (CI **346/346**):
+
+1. **Auto-rotation removed — camera locked to portrait.** The original Priority 2 (per-icon rotation) and the
+   Iteration-24 landscape reflow were **deleted**: `UiOrientation` + tests, `LocalIconRotation`, the animated
+   `HudIconButton` glyph, `LandscapeCameraHud`/`LandscapeModeChips`/`LandscapeLensChips`, the `isLandscape`
+   branches, the gravity `OrientationEventListener`, and the inert `CameraUiState.quarterTurns`. Manifest
+   `screenOrientation` is now `portrait`. **Kept:** display-referenced upright (0 when locked), the
+   `rotationOffset` calibration, and Horizon Lock. See `ORIENTATION-UX.md`. The P2 section below is historical.
+2. **Zoom enhancement overhauled (root cause + strength).** At 5×+ the enhancement *did* run but looked flat
+   because the HAL zooms+upscales the JPEG, so the burst frames were already soft and SR had no real detail to
+   recover. **Fix:** the burst now captures **full sensor** (`CameraEngine.applyFullSensorZoom`) and applies the
+   zoom as a software crop (`glScale = 1/totalZoom`), giving MFSR genuine subpixel detail. **Plus** a new honest
+   detail stage `domain/DetailEnhance.kt` (multi-scale Gaussian unsharp + mid-tone clarity; Enhanced stronger than
+   Auto) replaces the too-weak 0.35 box unsharp so the recovered detail is visible. Working budget 1200→1400px;
+   non-base frames freed early. *Core tested; on-device quality still [needs device] — re-test required.*
+
+---
+
 ## 1. Architecture audit (summary)
 Full detail in `docs/ITER25-RESEARCH.md`. Key findings that shaped the work:
 - The roll/orientation math (`LevelMath`, `SamplerRoll`, `Orientation`) and the WYSIWYG cover-clip renderer

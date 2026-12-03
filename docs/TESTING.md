@@ -2,7 +2,7 @@
 
 ## Automated (run on every push via `.github/workflows/build.yml`)
 - `:app:assembleDebug` — full Compose + Camera2 + GL + MediaCodec compile, APK artifact.
-- `:app:testDebugUnitTest` — **342 unit tests** (335 domain + 7 UI-state). Domain: crop geometry +
+- `:app:testDebugUnitTest` — **346 unit tests** (339 domain + 7 UI-state). Domain: crop geometry +
   center-crop aspect + exact UV cover-fit, zoom split, format fallbacks, bitrates/storage, white
   balance, EIS clamp + rate-independent damping, manual mapping, filenames, trim, time formatting,
   orientation + effective aspect rotation, guide-map real-crop + tap mapping + crop-pan clamp,
@@ -17,15 +17,16 @@
   **Iteration 25 adds:** full-360° Horizon Lock inscribed-rectangle crop + coverage at every angle +
   worst-case crop (`HorizonLockTest`), Off/Standard/Horizon-Lock mode semantics + legacy migration
   (`StabilizationModeTest`), multi-frame SR alignment/subpixel/anti-ghost merge/true-SR-beats-upscale/noise
-  reduction (`MultiFrameSRTest`), enhancement gating + frame budget (`EnhanceModeTest`), per-control icon
-  rotation + shortest-path delta + landscape buckets (`UiOrientationTest`).
+  reduction (`MultiFrameSRTest`), enhancement gating + frame budget (`EnhanceModeTest`), and the honest detail
+  stage — Gaussian kernel/blur, unsharp edge overshoot, mid-tone clarity, strength scaling (`DetailEnhanceTest`).
+  **Revision:** auto-rotation removed (portrait lock); `UiOrientationTest` deleted with the feature.
   **UI-state (CI):** active facing/Front-Back derived per mode, Photo↔Video transitions,
   reversible PIP toggle, layout-toggle preserves camera selection.
 
 ## Local sandbox verification (this environment)
 - Domain logic compiled + executed with a JDK (PyPI `jdk4py`) + Kotlin compiler (embedded in the
-  Kotlin Jupyter wheel) against a JUnit-compatible harness: **335/335 pass (40 classes)** after Iteration 25
-  (291 baseline + 44 new domain tests; the harness compiles domain only).
+  Kotlin Jupyter wheel) against a JUnit-compatible harness: **339/339 pass** after the Iteration 25 revision
+  (the harness compiles domain only; `UiOrientationTest` removed, `DetailEnhanceTest` added).
 - Framework code (`camera/`, `gl/`, `record/`, `photo/`, `data/PhotoRepository` + `TakeRepository`)
   compile-checked against AOSP `android.jar` (API 35): **0 errors / 132 classes**. Iteration 23 added
   `HeifEncoder` (reflective `HeifWriter`), the RAW/JPEG_R `PhotoCaptureEngine`, gain-map-preserving
@@ -509,12 +510,11 @@ screenshots in `AUDIT-25.md` only after measuring.
 - Measure horizon deviation (°), latency, crop %, frame drops, output resolution, thermal/battery. Confirm no
   black corners/squeeze, no double-correction with hardware EIS, and Standard/Off behave exactly as before.
 
-### Orientation-aware controls (P2)
-- Screenshots in portrait / landscape-left / landscape-right / upside-down: icons readable, layout correct,
-  preview upright, recording orientation correct.
-- Rotate slowly/fast near 45° boundaries (hysteresis, no flicker), while recording, with a manual drawer open,
-  and during a photo burst. Confirm smooth shortest-path glyph rotation, fixed click targets, preserved
-  manual/zoom/focus/exposure/recording state, and NO camera restart. Confirm/correct the rotation sign.
+### Portrait lock (P2 — auto-rotation removed by request)
+- Physically turn the phone through portrait / landscape-left / landscape-right / upside-down: the UI must stay
+  portrait (no icon spin, no landscape reflow, no layout flip).
+- Confirm preview, photos and recordings stay upright in portrait; the `rotationOffset` calibration still corrects
+  a sideways HAL; Horizon Lock still levels; PiP/Split + guide map lay out correctly in the portrait window.
 
 ### Multi-frame zoom enhancement (P3)
 - Off / Auto / Enhanced at 2/5/10/30×, static vs moving subjects, bright vs low light. Inspect original-vs-

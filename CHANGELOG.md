@@ -5,9 +5,13 @@ All notable changes to TwinTake. Dates are UTC. The format loosely follows
 
 ## [Unreleased] — Iteration 25 (in development, not released)
 
-Three engineered camera improvements on the existing architecture. Pure logic unit-tested locally + CI
-(**342 tests**); framework/Compose compiled on CI. **On-device behavior on the OPPO K13 Turbo Pro (CPH2731)
+Engineered camera improvements on the existing architecture. Pure logic unit-tested locally + CI
+(**346 tests**); framework/Compose compiled on CI. **On-device behavior on the OPPO K13 Turbo Pro (CPH2731)
 is not yet verified** — labeled honestly per item. No release published without explicit permission.
+
+> **Revised after on-device feedback:** auto-rotation was **removed** (camera locked to portrait) and the zoom
+> enhancement was **overhauled** (full-sensor burst capture + a stronger honest detail stage). See *Removed*
+> and *Changed* below.
 
 ### Added
 - **Horizon Lock stabilization mode** — dedicated **Off / Standard / Horizon Lock** selector. Full-360°
@@ -15,14 +19,11 @@ is not yet verified** — labeled honestly per item. No release published withou
   `domain/StabilizationMode.kt`); continuous unclamped roll in `GyroStabilizer`; dynamic crop in the shared
   preview/encoder cover-clip; persistent TopBar mode badge. Legacy `horizonLock` migrates to Standard.
   *Geometry tested; sensor→render pipeline needs device.* Docs: `HORIZON-LOCK.md`.
-- **Orientation-aware per-control icon rotation** — `domain/UiOrientation.kt` + `LocalIconRotation`; each HUD
-  glyph rotates individually (animated, shortest-path, fixed click targets) while the Iter-24 layout reflows.
-  Five orientation concepts kept separate; hysteresis; no camera restarts. *Logic tested; visual direction
-  needs device.* Docs: `ORIENTATION-UX.md`.
 - **Multi-frame zoom enhancement** — honest **Off / Auto / Enhanced** control. Classical multi-frame
-  super-resolution (`domain/MultiFrameSR.kt`, `domain/EnhanceMode.kt`, `photo/PhotoEnhancer.kt`): burst capture,
-  subpixel alignment, anti-ghost robust merge, true 2× SR reconstruction, restrained sharpen. Bounded memory
-  (≤1200px working crop, ≤8 frames), cancellable, off-main-thread, graceful fallback, full-res original preserved
+  super-resolution (`domain/MultiFrameSR.kt`, `domain/EnhanceMode.kt`, `photo/PhotoEnhancer.kt`): **full-sensor**
+  burst capture, subpixel alignment, anti-ghost robust merge, true 2× SR reconstruction, then a multi-scale
+  sharpen + clarity detail stage (`domain/DetailEnhance.kt`, stronger for Enhanced than Auto). Bounded memory
+  (≤1400px working crop, ≤8 frames), cancellable, off-main-thread, graceful fallback, full-res original preserved
   with EXIF. No neural hallucination, no model download, no cloud. *Core tested; photographic quality needs
   device.* Docs: `AI-IMAGING.md`.
 - Docs: `ITER25-RESEARCH.md` (OEM comparison matrix + feasibility), `AUDIT-25.md` (audit + verification report).
@@ -32,10 +33,24 @@ is not yet verified** — labeled honestly per item. No release published withou
   reuses the proven crop→grade→encode path (Ultra HDR gain map preserved). Single-frame behavior unchanged.
 - `PhotoCaptureEngine` gains burst accumulation + bounded timeout; `CameraEngine.capturePhoto` supports
   `captureBurst` (RAW only on the first frame). Photo enhancement defaults to **Off** (no behavior change).
+- **Zoom enhancement overhaul (revision):** the burst now captures **full sensor** (`applyFullSensorZoom`) and
+  applies the zoom as a software crop, because a HAL-zoomed JPEG is already upscaled/soft and super-resolution
+  cannot recover detail that isn't there. Added `DetailEnhance` (multi-scale Gaussian unsharp + mid-tone clarity)
+  so the recovered detail is visible; Enhanced is stronger than Auto. Working budget 1200→1400px; non-base frames
+  freed early for memory.
+
+### Removed
+- **Auto-rotation (by request after on-device testing):** the camera UI is **locked to portrait**
+  (`screenOrientation="portrait"`). Removed the Iteration-25 per-icon rotation (`UiOrientation`,
+  `LocalIconRotation`, animated `HudIconButton` glyph), the Iteration-24 landscape reflow
+  (`LandscapeCameraHud`/`LandscapeModeChips`/`LandscapeLensChips` + `isLandscape` branches), and the gravity
+  `OrientationEventListener` + inert `CameraUiState.quarterTurns`. Preview/recording upright math, the
+  `rotationOffset` calibration, and Horizon Lock are retained (display rotation is the single source, 0 when
+  locked). Docs: `ORIENTATION-UX.md`.
 
 ### Tests
-- +44 domain tests (12 HorizonLock, 6 StabilizationMode, 13 MultiFrameSR, 7 EnhanceMode, 6 UiOrientation):
-  298 → **342**, all green on CI.
+- Net domain tests now **339** (+12 HorizonLock, +6 StabilizationMode, +13 MultiFrameSR, +7 EnhanceMode,
+  +10 DetailEnhance; −6 UiOrientation removed). With 7 UI-state tests: 298 → **346**, all green on CI.
 
 ## [1.2.0] — 2026-12-01
 

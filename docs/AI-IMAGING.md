@@ -1,8 +1,15 @@
 # AI Imaging / Zoom Enhancement — technical design (Iteration 25, Priority 3)
 
-**Status:** domain core **[implemented+tested]** (329 domain tests green locally + CI); framework burst +
-enhancer **[implemented, needs device]** (compiled on CI; photographic quality on the CPH2731 unverified).
-No physical-device verification or performance numbers are claimed until measured on hardware.
+**Status:** domain core **[implemented+tested]**; framework burst + enhancer **[implemented, needs device]**
+(compiled on CI; photographic quality on the CPH2731 unverified). No physical-device verification or performance
+numbers are claimed until measured on hardware.
+
+> **REVISION after on-device feedback ("doesn't feel any better" at 5×+):** two root causes were fixed.
+> **(1) No real detail to recover:** at 5×+ the HAL zooms+upscales the JPEG, so the burst frames were already
+> soft. The burst now captures **full sensor** (`CameraEngine.applyFullSensorZoom`) and applies the zoom as a
+> software crop (`glScale = 1/totalZoom`), so MFSR gets genuine subpixel detail. **(2) Too weak to see:** the old
+> 0.35 box unsharp was replaced by `domain/DetailEnhance.kt` — multi-scale Gaussian unsharp + mid-tone clarity,
+> stronger for Enhanced than Auto. Working budget 1200→1400px. *On-device quality still needs re-testing.*
 
 ## The honest distinction (what this is, and is not)
 The brief forbids presenting sharpening as super-resolution, or generated texture as real photographic
@@ -11,7 +18,7 @@ Handheld Multi-Frame SR / Pixel Super Res Zoom approach — which recovers **mea
 
 | Technique | What it does | TwinTake |
 |---|---|---|
-| Sharpening | Amplifies existing edges; adds no information. | A restrained final unsharp mask (amount 0.35), clearly labeled as sharpening. |
+| Sharpening | Amplifies existing edges; adds no information. | Multi-scale Gaussian unsharp + mid-tone clarity (`DetailEnhance`), clearly labeled as sharpening/contrast. |
 | Denoise | Averages noise across aligned frames (~√N). | Part of the robust merge. |
 | Upscale | Interpolates one frame to more pixels; no new detail. | Only used to fill holes where no measurement landed. |
 | Single-image neural SR | A network *hallucinates* plausible texture. | **Not used** (would risk presenting invented detail as real). |
@@ -22,11 +29,12 @@ on-device pixel-level reconstruction that the user can toggle off. We follow the
 computational pipeline, an explicit Off/Auto/Enhanced control, and the original always preserved.
 
 ## Pipeline (`photo/PhotoEnhancer.kt` over `domain/MultiFrameSR.kt`)
-1. **Burst capture.** At high zoom, `CameraEngine.capturePhoto` issues `captureBurst` of N identical JPEG
-   requests (N from `EnhanceMode.recommendedFrames`, capped at 8). Natural hand tremor supplies the subpixel
-   offsets MFSR needs (OIS removes macro shake but not micro-tremor). RAW is captured only on the first frame.
-2. **Decode + upright + zoom-crop** each frame into a working region bounded to **≤1200px** long edge
-   (memory/latency budget on an 8 GB device). All frames share orientation/zoom, so they register.
+1. **Burst capture at FULL SENSOR.** At high zoom, `CameraEngine.capturePhoto` issues `captureBurst` of N
+   requests (N from `EnhanceMode.recommendedFrames`, capped at 8) with **no hardware zoom** (`applyFullSensorZoom`),
+   so each frame carries real sensor detail — a HAL-zoomed JPEG is already upscaled/soft. The zoom is applied as a
+   software crop in step 2. Natural hand tremor supplies the subpixel offsets MFSR needs. RAW only on the first frame.
+2. **Decode + upright + software zoom-crop** each frame (crop scale `1/totalZoom`) into a working region bounded
+   to **≤1400px** long edge (memory/latency budget on an 8 GB device). All frames share orientation/zoom, so they register.
 3. **Base selection.** Pick the sharpest frame by Laplacian variance (`MultiFrameSR.sharpness`); blurrier
    frames are still usable as offset samples but the sharpest anchors the reconstruction.
 4. **Alignment.** Integer SAD search + 1D parabola subpixel refinement (`alignSubpixel`), computed on a
@@ -37,9 +45,12 @@ computational pipeline, an explicit Off/Auto/Enhanced control, and the original 
    **2× grid**, weighted by a Gaussian M-estimator vs the base (small noise/aliasing differences merge; large
    motion/occlusion differences are rejected → anti-ghost). Holes fall back to bilinear interpolation of the
    base — never invented texture.
-7. **Colour + sharpen.** Transfer the super-resolved luma onto the base colour (per-pixel luma ratio preserves
-   hue/saturation), then a restrained unsharp mask. Encode through the **same** crop→grade→encode path as a
-   normal photo (`PhotoProcessor.processRegion`), preserving the Ultra HDR gain map on API 34+.
+7. **Detail stage + colour.** Apply `DetailEnhance.enhance` to the super-resolved luma — multi-scale Gaussian
+   unsharp (fine + medium) then mid-tone clarity; strength 1.0 for Enhanced, 0.6 for Auto. This is honest
+   sharpening/contrast that makes the recovered detail visible (the old 0.35 box unsharp was too weak to see).
+   Then transfer the luma onto the base colour (per-pixel luma ratio preserves hue/saturation) and encode through
+   the **same** crop→grade→encode path as a normal photo (`PhotoProcessor.processRegion`), preserving the Ultra HDR
+   gain map on API 34+.
 8. **Keep the original.** The full-resolution un-enhanced base frame is processed normally and saved alongside
    (`originalBytes`/`originalFileName`), so the enhancement is fully non-destructive.
 
@@ -66,7 +77,7 @@ burst is taken — honest, not a decorative control.
 ## Limitations (honest)
 - Best for **static subjects at high zoom**; moving subjects are motion-gated out (original kept) or may ghost
   at the edges of motion. Low light benefits from more frames but needs a steady hand.
-- The working crop is bounded (≤1200px → ≤2400px SR output). At very high zoom the crop is naturally small, so
+- The working crop is bounded (≤1400px → ≤2800px SR output). At very high zoom the crop is naturally small, so
   SR adds real resolution; the benefit shrinks as zoom approaches 1× (where it is correctly disabled).
 - It does not create optical detail beyond what the burst measured; it is not "optical-quality" zoom.
 - Burst capture adds latency and battery/thermal cost vs a single frame; post-capture processing keeps the

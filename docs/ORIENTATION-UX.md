@@ -1,65 +1,36 @@
-# Orientation-aware UI — technical design (Iteration 25, Priority 2)
+# Orientation — portrait-locked (Iteration 25 revision)
 
-**Status:** orientation separation + hysteresis + adaptive layout **[implemented+tested]** (Iteration 24,
-unit-tested); per-control icon rotation **[implemented, needs device]** (compiled on CI; the visual rotation
-direction and full coverage to be confirmed on the CPH2731). No device verification is claimed yet.
+**Status: auto-rotation REMOVED by request.** After on-device testing the user rejected the auto-rotation
+behavior, so the camera UI is now **locked to portrait**. The Iteration-25 per-icon rotation and the
+Iteration-24 landscape reflow are both gone. This document records what was removed and what is kept.
 
-## Five separate orientation concepts
-TwinTake deliberately keeps these independent so rotating the phone never corrupts the preview, the recording,
-or the controls:
+## What was removed
+- **Per-control icon rotation** (Iteration 25 P2): `domain/UiOrientation.kt` + its tests, the
+  `LocalIconRotation` CompositionLocal, and the animated `HudIconButton` glyph rotation. Icons no longer spin.
+- **Landscape reflow** (Iteration 24): `LandscapeCameraHud`, `LandscapeModeChips`, `LandscapeLensChips`, and the
+  `isLandscape` branches in `CameraScreen`. The side-rail landscape layout no longer appears.
+- **Gravity auto-rotation sensing**: the `OrientationEventListener` and the inert `CameraUiState.quarterTurns`
+  field. The UI no longer reacts to physically turning the phone.
+- **Manifest**: `android:screenOrientation` changed from `fullSensor` to `portrait`. The activity never rotates.
 
-| Concept | Source | Where it lives |
-|---|---|---|
-| **Physical device** | `OrientationEventListener` gravity angle → `Orientation.quarterTurnsStable` (hysteresis) | `CameraUiState.quarterTurns` |
-| **Sensor** | fixed `SENSOR_ORIENTATION` per lens | `CameraEngine` / `PhotoConfig.sensorOrientation` |
-| **Preview** | display rotation + sensor → upright shader rotation (WYSIWYG) | `Orientation.appliedRotation`, `RenderThread` |
-| **UI layout** | actual window width/height → `UiLayout.decide` (portrait vs side rails) | `CameraScreen` |
-| **Recorded video** | encoder dimensions + upright crop, locked at record start | `RenderThread` encoders |
+## What is kept (and why)
+- **Upright preview / recordings**: the display rotation remains the single upright reference. With the portrait
+  lock it is always 0, so the preview and both encoders stay upright in portrait. This is essential — removing it
+  would leave sideways images.
+- **`rotationOffset` calibration** (Settings → "Preview & video rotation", Auto/90/180/270): still needed for HALs
+  that bake sensor rotation into the SurfaceTexture transform, so the portrait image is upright on every device.
+- **Horizon Lock** (Priority 1): unaffected. It uses `gyro.quarterTurns` (display-referenced, 0 when locked) and
+  works in portrait.
+- **`domain/Orientation.kt`** upright/baked-ST math and **`domain/UiLayout.clampWindowOrigin`** (PiP window clamp)
+  remain; they are pure utilities, not auto-rotation. (`UiLayout.decide` is retained as a tested utility but no
+  longer drives the camera layout.)
 
-The display rotation is the single source for upright; it is **not** added on top of the gravity bucket (that
-would double-rotate — the Iteration 24 fix). The preview surfaces are persistent and repositioned by the
-measured stage, so an orientation change never recreates them or restarts the camera.
+## Result
+The camera is a **portrait-only** experience: turning the phone does not rotate the UI, the controls, or the
+layout. Preview, photos, and recordings stay upright in portrait, and the per-device rotation offset still
+corrects HAL-specific sideways images. No camera restart is involved (there is no rotation to react to).
 
-## What Iteration 24 already shipped (reused, not rewritten)
-- **Adaptive layout** (`UiLayout.decide`): portrait keeps top-bar · preview · bottom-controls; landscape uses
-  left/right **rails** around a maximized preview; tablets/foldables get expanded rails. Driven by real window
-  dimensions, not a boolean or device model — both landscape directions work identically.
-- **Hysteresis** (`Orientation.quarterTurnsStable`): the bucket only switches once the angle is ≥10° into the
-  neighbouring bucket, so jitter near 45° cannot flicker the UI/preview between uprights.
-- **State preservation**: orientation changes only reposition; manual/zoom/focus/exposure/recording state and
-  the camera session are untouched (no restarts).
-
-## What Priority 2 adds: per-control icon rotation
-The layout reflows, **and each control glyph rotates individually** to stay readable as the device turns — the
-whole UI is never rotated as one block (the brief's explicit requirement).
-
-- **`domain/UiOrientation.kt`** [implemented+tested]: `iconRotationDeg(quarterTurns)` maps the stabilized device
-  bucket to a glyph angle (0→0°, 3→90°, 2→180°, 1→270° — the device's clockwise rotation, so a glyph turns
-  *with* the device to face its top). `shortestDelta` gives the −180..180 wrap-aware step so animation never
-  spins the long way (270°→0° animates +90°). `isLandscapeBucket` distinguishes the two landscape directions.
-- **`LocalIconRotation` CompositionLocal** (`ui/components/Hud.kt`): provided once at the `CameraScreen` root
-  from `state.quarterTurns`. The reusable `HudIconButton` reads it and animates the **glyph only** (the 40dp
-  click target stays fixed) via `animateFloatAsState(tween(220))` + `graphicsLayer { rotationZ }`, accumulating
-  a continuous angle through `shortestDelta` for smooth, short-path transitions. Because every HUD button is a
-  `HudIconButton`, the top bar, both landscape rails, and the bottom controls all rotate consistently from one
-  provider — no per-call-site threading, no whole-UI rotation.
-
-## Smooth transitions, no flicker
-- Hysteresis (10°) prevents boundary jitter from flipping buckets.
-- The 220 ms tween animates each glyph; the shortest-path accumulation avoids 270° spins at the wrap.
-- Layout reflow (portrait↔rails) is driven by measured window size; the persistent preview never blacks out.
-
-## Honest limitations / device verification [needs device]
-- The rotation **sign/direction** is a visual convention to confirm on the CPH2731 in portrait, landscape-left,
-  landscape-right, and upside-down; the mechanism (individual animated glyphs, fixed click targets, no
-  whole-UI rotation) is fixed and tested as pure logic.
-- Non-`HudIconButton` glyphs (e.g. some pill/label icons) are not yet rotated; coverage can be extended by
-  reading the same `LocalIconRotation`. Text labels remain horizontal by design (rotating prose hurts legibility).
-- Capture orientation screenshots in all four orientations and verify: icons readable, layout correct, preview
-  upright, recording orientation correct, and no state loss / camera restart during rotation or while recording.
-
-## Test plan (CPH2731) — all [needs device]
-Rotate slowly and quickly through all four uprights near boundaries (hysteresis), while recording, while a
-manual drawer is open, and during a photo burst; confirm no flicker, smooth glyph rotation, preserved
-manual/zoom/focus/exposure state, no camera restart, and correct recorded-video orientation. Record screenshots
-and any sign correction in AUDIT-25.md.
+## Verification [needs device]
+Confirm on the CPH2731: the UI stays portrait in all physical orientations; preview/photos/video are upright;
+the rotationOffset calibration still corrects a sideways HAL; Horizon Lock still levels in portrait; PiP/Split
+and the guide map still lay out correctly in the portrait window.

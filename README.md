@@ -12,7 +12,7 @@ not a crop of the other. Photo mode, a designed landscape HUD, pro stabilization
 [![Release](https://img.shields.io/github/v/release/MeYashverma/TwinTake?color=E5484D&label=release)](https://github.com/MeYashverma/TwinTake/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-F5B84C.svg)](LICENSE)
 ![Android](https://img.shields.io/badge/Android-10%2B-7BD88F.svg)
-![Tests](https://img.shields.io/badge/tests-342%20passing-7BD88F.svg)
+![Tests](https://img.shields.io/badge/tests-346%20passing-7BD88F.svg)
 
 **[Website](https://meyashverma.github.io/TwinTake/)** · **[Download APK](https://github.com/MeYashverma/TwinTake/releases/latest)** · **[Architecture](docs/ARCHITECTURE.md)** · **[Testing](docs/TESTING.md)**
 
@@ -40,25 +40,30 @@ Kotlin · Jetpack Compose (Material 3, dark-first) · Camera2 · OpenGL ES 3.0 �
 
 ## Iteration 25 — in development (not yet released)
 
-Three engineered camera improvements, built on the existing architecture (no rewrite). The pure logic is
-unit-tested locally and on CI (**342 tests**); the framework/Compose integration compiles on CI. **On-device
+Engineered camera improvements, built on the existing architecture (no rewrite). The pure logic is
+unit-tested locally and on CI (**346 tests**); the framework/Compose integration compiles on CI. **On-device
 behavior on the OPPO K13 Turbo Pro (CPH2731) is not yet verified** — each item is labeled honestly below and
 in [`docs/AUDIT-25.md`](docs/AUDIT-25.md). No release is published from this work without explicit permission.
+
+> **Revision after on-device feedback:** the auto-rotation was **removed** — the camera is now **locked to
+> portrait** (no spinning icons, no landscape reflow). And the zoom enhancement was **overhauled**: the burst
+> now captures the **full sensor** (the HAL-zoomed JPEG was already soft, so super-resolution had no real detail
+> to recover) and a stronger, honest detail stage makes the recovered detail visible.
 
 - **Full Horizon Lock** *(geometry tested; pipeline needs device)* — a dedicated **Off / Standard / Horizon Lock**
   stabilization selector. Horizon Lock keeps the horizon level through a **full 360°** device rotation using
   gyro + gravity, with an exact dynamic inscribed-rectangle crop (no black corners, no stretch). The crop cost
   is documented (4:3→16:9 worst ≈1.53× at ~60°). A persistent on-screen badge shows the active mode, including
   while recording. See [`docs/HORIZON-LOCK.md`](docs/HORIZON-LOCK.md).
-- **Orientation-aware controls** *(logic tested; visual direction needs device)* — the layout reflows (Iteration 24)
-  **and each control icon rotates individually** to stay readable in portrait / landscape-left / landscape-right,
-  with hysteresis and smooth shortest-path animation. The whole UI is never rotated as one block; rotation never
-  restarts the camera or loses manual/zoom/focus/exposure/recording state. See [`docs/ORIENTATION-UX.md`](docs/ORIENTATION-UX.md).
+- **Portrait-locked UI** *(auto-rotation removed by request)* — turning the phone no longer rotates the controls
+  or re-flows the layout; the camera stays portrait. Preview, photos and recordings remain upright, and the
+  per-device rotation offset still corrects HAL-specific sideways images. See [`docs/ORIENTATION-UX.md`](docs/ORIENTATION-UX.md).
 - **Multi-frame zoom enhancement** *(core tested; quality needs device)* — an honest **Off / Auto / Enhanced**
-  control. At high zoom it captures a short burst and reconstructs **real** subpixel detail (classical multi-frame
-  super-resolution, the Pixel Super Res Zoom approach) with anti-ghosting — **not** neural hallucination, no model
-  download, no cloud. The full-resolution original is always preserved with EXIF; processing is cancellable and
-  falls back gracefully. See [`docs/AI-IMAGING.md`](docs/AI-IMAGING.md).
+  control. At high zoom it captures a **full-sensor** burst and reconstructs **real** subpixel detail (classical
+  multi-frame super-resolution, the Pixel Super Res Zoom approach) with anti-ghosting, then a multi-scale
+  sharpen + clarity stage makes that detail visible — **not** neural hallucination, no model download, no cloud.
+  The full-resolution original is always preserved with EXIF; processing is cancellable and falls back gracefully.
+  See [`docs/AI-IMAGING.md`](docs/AI-IMAGING.md).
 
 Research, the OEM comparison matrix (Samsung / vivo / Pixel / Xiaomi / OPPO), and the audit are in
 [`docs/ITER25-RESEARCH.md`](docs/ITER25-RESEARCH.md) and [`docs/AUDIT-25.md`](docs/AUDIT-25.md).
@@ -100,8 +105,8 @@ the **full 4:3 sensor frame** and derives each output independently:
 
 - **Dual-format engine** — independent 9:16 + 16:9 crops from the full sensor, each its own H.265/H.264 file.
 - **Photo mode** — dual-aspect stills, JPEG / HEIC / Ultra HDR / RAW-DNG, optional gallery save + originals.
-- **Adaptive UI** — portrait hierarchy and a designed landscape rail layout; PiP ↔ Split toggle; surfaces
-  persist so layout changes and rotation are instant with zero black frames.
+- **Portrait-locked UI** — a stable portrait hierarchy (auto-rotation removed by request); PiP ↔ Split toggle;
+  surfaces persist so layout changes are instant with zero black frames.
 - **Independent settings** — Portrait HD/4K, Landscape HD/4K/Off, 24/30/60 fps.
 - **0.5–100× zoom** — curved haptic dial + pinch + presets, hardware lens switching + digital crop,
   wide-angle guide map past 15×, zoom-lock stabilization at 50×+.
@@ -135,7 +140,7 @@ Requires Android SDK 35 + JDK 17 (standard Android toolchain):
 ```bash
 ./gradlew :app:assembleDebug        # APK at app/build/outputs/apk/debug/
 ./gradlew :app:assembleRelease      # signed, non-debuggable release APK
-./gradlew :app:testDebugUnitTest    # 342 unit tests
+./gradlew :app:testDebugUnitTest    # 346 unit tests
 ```
 
 CI ([`.github/workflows/build.yml`](.github/workflows/build.yml)) builds the APK and runs tests on every push.

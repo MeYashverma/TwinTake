@@ -22,7 +22,7 @@ domain/   Pure Kotlin, zero Android deps, JUnit-tested locally + CI
   StabilizationMode Off / Standard / Horizon Lock + legacy migration — Iteration 25
   MultiFrameSR      align + anti-ghost robust merge + true 2× SR grid reconstruction — Iteration 25
   EnhanceMode       Off / Auto / Enhanced zoom-enhancement gating + frame budget — Iteration 25
-  UiOrientation     per-control icon rotation + shortest-path delta (5 orientations separated) — Iteration 25
+  DetailEnhance     multi-scale Gaussian unsharp + mid-tone clarity (honest detail stage) — Iteration 25 rev
   PhotoCropGeometry uniform upright-space photo crops (no stretch)
   FileNaming        take filenames (project, take#, P/L, optional datetime)
   TimeFormat        timer / storage-duration formatting
@@ -280,10 +280,17 @@ Full root-cause report: [`ITER24-RESEARCH.md`](ITER24-RESEARCH.md); audit + devi
   **[needs device]** — see the audit's calibration +
   17-item device list. No device screenshots captured; schematic diagrams in `docs/assets/orientation/`.
 
-## Iteration 25 additions (2026-12-01) — Horizon Lock, orientation-aware controls, multi-frame SR
+## Iteration 25 additions (2026-12-01) — Horizon Lock, multi-frame SR (portrait-locked after revision)
 
-Three engineered improvements on the existing architecture (no rewrite). Pure logic unit-tested locally +
-CI (**342/342**); framework/Compose compiled on CI. All on-device behavior on the CPH2731 **[needs device]**.
+> **REVISION (on-device feedback):** auto-rotation was **removed** — the camera is **locked to portrait**. The
+> per-icon rotation (`UiOrientation`, `LocalIconRotation`) and the landscape reflow (`LandscapeCameraHud` etc.)
+> described below were **deleted**; the gravity `OrientationEventListener` is gone. Display-referenced upright
+> (0 when locked), `rotationOffset` calibration and Horizon Lock are retained. The zoom enhancement was also
+> overhauled: **full-sensor burst capture** + `DetailEnhance` (multi-scale unsharp + clarity). CI now **346/346**.
+> The orientation-aware-controls bullet below is historical. See `AUDIT-25.md` §0 and `ORIENTATION-UX.md`.
+
+Engineered improvements on the existing architecture (no rewrite). Pure logic unit-tested locally +
+CI; framework/Compose compiled on CI. All on-device behavior on the CPH2731 **[needs device]**.
 Full detail: `ITER25-RESEARCH.md`, `AUDIT-25.md`, `HORIZON-LOCK.md`, `AI-IMAGING.md`, `ORIENTATION-UX.md`.
 
 - **Horizon Lock (`domain/HorizonLock.kt`, `domain/StabilizationMode.kt`, `camera/GyroStabilizer.kt`,
