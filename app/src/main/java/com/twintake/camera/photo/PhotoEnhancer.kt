@@ -1,8 +1,8 @@
 package com.twintake.camera.photo
 
 import android.graphics.Bitmap
-import android.graphics.Rect
 import com.twintake.camera.domain.EnhanceMode
+import com.twintake.camera.domain.PixelRect
 import com.twintake.camera.domain.MultiFrameSR
 import com.twintake.camera.domain.PhotoCropGeometry
 import com.twintake.camera.domain.PhotoOutputPlan
@@ -101,7 +101,7 @@ object PhotoEnhancer {
 
             // Enhanced outputs through the normal path (region = whole enhanced bitmap).
             val ow = enhanced.width; val oh = enhanced.height
-            val enhancedOutputs = PhotoProcessor.processRegion(enhanced, Rect(0, 0, ow, oh), config, plan, tempDir)
+            val enhancedOutputs = PhotoProcessor.processRegion(enhanced, PixelRect(0, 0, ow, oh), config, plan, tempDir)
 
             // Full-resolution un-enhanced original from the base frame (never downscaled).
             val originalOutputs = PhotoProcessor.process(baseJpeg, config, plan, tempDir)

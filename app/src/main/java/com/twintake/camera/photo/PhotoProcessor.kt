@@ -52,7 +52,7 @@ object PhotoProcessor {
      * Shared by the single-frame path and the multi-frame enhancer (which passes its reconstructed region as
      * the full source with region = whole bitmap). Crops only remove pixels; the gain map survives on API 34+.
      */
-    fun processRegion(source: Bitmap, region: android.graphics.Rect, config: PhotoConfig, plan: PhotoOutputPlan, tempDir: File): List<ProcessedPhoto> {
+    fun processRegion(source: Bitmap, region: com.twintake.camera.domain.PixelRect, config: PhotoConfig, plan: PhotoOutputPlan, tempDir: File): List<ProcessedPhoto> {
         val results = ArrayList<ProcessedPhoto>(plan.outputs.size)
         for (spec in plan.outputs) {
             val rect = PhotoCropGeometry.aspectCrop(region, spec.portrait)
