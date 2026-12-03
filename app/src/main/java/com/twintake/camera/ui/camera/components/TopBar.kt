@@ -49,20 +49,31 @@ fun TopBar(
     val ps = state.photo.settings
     val styleActive = if (photoMode) ps.stylePresetId != "standard" else state.stylePresetId != "standard"
 
+    // Active stabilization mode indicator (Iteration 25): stays visible while recording so the user always
+    // knows which behavior is applied. "Horizon" (amber) = full Horizon Lock; "Stab" = Standard; hidden = Off.
+    val stab = state.settings.stabilizationMode
+    val stabLabel = if (stab.fullHorizon) "Horizon" else if (stab.active) "Stab" else null
+
     @Composable
     fun Badges() {
-        // Compact status badges. PHOTO shows resolution tier + format; VIDEO shows resolution + fps.
+        // Compact status badges. PHOTO shows resolution tier + format; VIDEO shows resolution + fps + stab.
         if (vertical) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.clickable(onClick = onFormatDrawer)) {
                 if (photoMode) { StatusBadge(ps.resolution.label, accent = true); StatusBadge(ps.format.label) }
-                else { StatusBadge(res.portrait.label, accent = true); StatusBadge("${res.fps}", suffix = "fps") }
+                else {
+                    StatusBadge(res.portrait.label, accent = true); StatusBadge("${res.fps}", suffix = "fps")
+                    if (stabLabel != null) StatusBadge(stabLabel, accent = stab.fullHorizon)
+                }
             }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.clickable(onClick = onFormatDrawer)) {
                 if (photoMode) { StatusBadge(ps.resolution.label, accent = true); StatusBadge(ps.format.label) }
-                else { StatusBadge(res.portrait.label, accent = true); StatusBadge("${res.fps}", suffix = "fps") }
+                else {
+                    StatusBadge(res.portrait.label, accent = true); StatusBadge("${res.fps}", suffix = "fps")
+                    if (stabLabel != null) StatusBadge(stabLabel, accent = stab.fullHorizon)
+                }
             }
         }
     }

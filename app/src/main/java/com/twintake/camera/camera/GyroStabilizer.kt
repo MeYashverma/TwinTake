@@ -47,6 +47,11 @@ class GyroStabilizer(context: Context) : SensorEventListener {
         private set
     @Volatile var enabled = true
     @Volatile var horizonLock = true
+    /** Full-range Horizon Lock (Iteration 25): continuous, UNCLAMPED counter-roll through a full 360°
+     *  device rotation. The renderer's dynamic inscribed-rectangle crop (domain/HorizonLock) absorbs the
+     *  rotation, so this is NOT limited to the small crop-margin angle. Independent of [enabled] (which
+     *  gates only the translational warp) so horizon lock works even when hardware EIS handles translation. */
+    @Volatile var fullHorizon = false
     @Volatile var totalZoom = 1f
     @Volatile var zoomLock = false
     @Volatile var ultra = false
@@ -193,11 +198,16 @@ class GyroStabilizer(context: Context) : SensorEventListener {
         // it in screen-pixel space so it never squeezes (SamplerRoll). Undefined near face-up/down.
         val horizonRoll = if (levelValid) com.twintake.camera.domain.LevelMath.forDisplay(levelRoll, quarterTurns, 0) else 0f
         val roll = when {
+            // Full Horizon Lock: continuous, UNCLAMPED counter-roll. The renderer zooms the cover viewport
+            // by HorizonLock.cropScale(fullAspect, windowAspect, roll) so the rotated window never exposes
+            // black at ANY angle. Works regardless of [enabled] (translation may be left to hardware EIS).
+            fullHorizon && levelValid -> horizonRoll
             !enabled -> 0f
-            horizonLock && levelValid -> horizonRoll
-            gyroInit -> Math.toDegrees((smoothRollG - rollG).toDouble()).toFloat()
+            // Standard leveling: clamp to what the fixed crop margin can absorb (pre-Iteration-25 behavior).
+            horizonLock && levelValid -> horizonRoll.coerceIn(-rollCap, rollCap)
+            gyroInit -> Math.toDegrees((smoothRollG - rollG).toDouble()).toFloat().coerceIn(-rollCap, rollCap)
             else -> 0f
-        }.coerceIn(-rollCap, rollCap)
+        }
         warp = EisWarp(dx, dy, roll, levelRoll, levelValid)
     }
 

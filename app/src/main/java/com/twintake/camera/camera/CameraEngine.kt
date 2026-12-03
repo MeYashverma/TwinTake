@@ -276,6 +276,16 @@ class CameraEngine(
         }
     }
 
+    /** Full-sensor (zoom = 1) capture for the enhancement burst — real subpixel detail for super-resolution. */
+    private fun applyFullSensorZoom(builder: CaptureRequest.Builder, l: LensCapabilities) {
+        if (l.hasZoomRatio && Build.VERSION.SDK_INT >= 30) {
+            builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, 1f.coerceIn(l.zoomMin, l.zoomMax))
+        } else {
+            val active = l.sensorPixelSize
+            builder.set(CaptureRequest.SCALER_CROP_REGION, Rect(0, 0, active.width, active.height))
+        }
+    }
+
     private fun applyManual(builder: CaptureRequest.Builder, l: LensCapabilities) {
         // White balance (Temp/Tint).
         if (manual.isManualWb && l.hasManualPostProcessing) {
@@ -545,6 +555,7 @@ class CameraEngine(
         rawSurface: Surface?,
         onCaptureResult: (TotalCaptureResult) -> Unit,
         onError: (String) -> Unit,
+        burstCount: Int = 1,
     ) {
         handler.post {
             synchronized(lock) {
@@ -565,14 +576,37 @@ class CameraEngine(
                     if (!manual.focusMf && !aeAfLock) {
                         b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
                     }
-                    session.capture(b.build(), object : CameraCaptureSession.CaptureCallback() {
+                    val callback = object : CameraCaptureSession.CaptureCallback() {
+                        private var sent = false
                         override fun onCaptureCompleted(s: CameraCaptureSession, req: CaptureRequest, result: TotalCaptureResult) {
-                            onCaptureResult(result)
+                            if (!sent) { sent = true; onCaptureResult(result) }   // metadata from the first frame
                         }
                         override fun onCaptureFailed(s: CameraCaptureSession, req: CaptureRequest, failure: android.hardware.camera2.CaptureFailure) {
                             onError("Capture failed")
                         }
-                    }, handler)
+                    }
+                    val n = burstCount.coerceIn(1, 12)
+                    if (n <= 1) {
+                        session.capture(b.build(), callback, handler)
+                    } else {
+                        // Burst for multi-frame enhancement: capture FULL SENSOR (no hardware zoom) so the
+                        // frames carry real subpixel detail — a HAL-zoomed JPEG is already upscaled/soft and
+                        // super-resolution cannot recover information that isn't there. The zoom is applied
+                        // as a software crop in the enhancer. RAW only on the first frame.
+                        applyFullSensorZoom(b, l)   // override the applyZoom above for the first frame
+                        val requests = ArrayList<CaptureRequest>(n)
+                        for (i in 0 until n) {
+                            if (i == 0) requests += b.build()
+                            else requests += device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                                addTarget(jpegSurface)
+                                set(CaptureRequest.JPEG_ORIENTATION, 0)
+                                set(CaptureRequest.JPEG_QUALITY, config.jpegQuality.coerceIn(1, 100).toByte())
+                                applyFullSensorZoom(this, l); applyManual(this, l)
+                                if (!manual.focusMf && !aeAfLock) set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                            }.build()
+                        }
+                        session.captureBurst(requests, callback, handler)
+                    }
                 } catch (e: Exception) {
                     onError("Couldn't capture photo: ${e.message}")
                 }

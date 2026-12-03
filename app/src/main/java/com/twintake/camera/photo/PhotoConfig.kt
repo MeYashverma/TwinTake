@@ -33,6 +33,12 @@ data class PhotoConfig(
     val style: StyleGrade = StyleGrade.NEUTRAL,
     val keepOriginal: Boolean = true,
     val jpegQuality: Int = 95,
+    /** Multi-frame enhancement mode (Off/Auto/Enhanced). */
+    val enhance: com.twintake.camera.domain.EnhanceMode = com.twintake.camera.domain.EnhanceMode.OFF,
+    /** Number of frames to capture for enhancement (1 = ordinary single-frame capture). */
+    val burstFrames: Int = 1,
+    /** Total display zoom (hardware × digital) at capture, for the enhancement zoom gate. */
+    val totalZoom: Float = 1f,
 ) {
     /** Clockwise rotation that makes the sensor frame upright for the current device orientation. */
     val uprightRotation: Int

@@ -121,7 +121,6 @@ data class CameraUiState(
     val stylePadY: Float = 0f,
     val styleUndertone: Float = 0f,
     val stylesOpen: Boolean = false,
-    val quarterTurns: Int = 0,
     val sensorW: Int = 1920,
     val sensorH: Int = 1440,
     val reviewPayload: ReviewPayload? = null,

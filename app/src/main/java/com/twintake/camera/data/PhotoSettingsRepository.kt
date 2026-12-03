@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.twintake.camera.domain.CaptureMode
+import com.twintake.camera.domain.EnhanceMode
 import com.twintake.camera.domain.ManualState
 import com.twintake.camera.domain.PhotoAspects
 import com.twintake.camera.domain.PhotoFlash
@@ -36,6 +37,7 @@ class PhotoSettingsRepository(private val context: Context) {
         val grid = booleanPreferencesKey("grid")
         val gallery = booleanPreferencesKey("gallery")
         val keepOriginal = booleanPreferencesKey("keep_original")
+        val enhance = stringPreferencesKey("enhance")
         val manualEv = floatPreferencesKey("manual_ev")
         val manualTemp = intPreferencesKey("manual_temp")
         val manualTint = intPreferencesKey("manual_tint")
@@ -66,6 +68,7 @@ class PhotoSettingsRepository(private val context: Context) {
             p[Keys.grid] = next.grid
             p[Keys.gallery] = next.saveToGallery
             p[Keys.keepOriginal] = next.keepOriginal
+            p[Keys.enhance] = next.enhance.name
             p[Keys.manualEv] = next.manual.ev
             p[Keys.manualTemp] = next.manual.tempK
             p[Keys.manualTint] = next.manual.tint
@@ -93,6 +96,7 @@ class PhotoSettingsRepository(private val context: Context) {
         grid = p[Keys.grid] ?: false,
         saveToGallery = p[Keys.gallery] ?: true,
         keepOriginal = p[Keys.keepOriginal] ?: true,
+        enhance = EnhanceMode.fromName(p[Keys.enhance]),
         manual = ManualState(
             ev = p[Keys.manualEv] ?: 0f,
             tempK = p[Keys.manualTemp] ?: 6500,

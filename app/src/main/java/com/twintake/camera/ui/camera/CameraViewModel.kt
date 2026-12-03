@@ -4,7 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.hardware.display.DisplayManager
 import android.view.Display
-import android.view.OrientationEventListener
+
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.twintake.camera.TwinTakeApp
@@ -77,15 +77,12 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     private lateinit var gyro: GyroStabilizer
     private lateinit var thermal: ThermalMonitor
     private var recorder: DualRecorder? = null
-    private var orientationListener: OrientationEventListener? = null
 
-    // Orientation (Iteration 24, fixed): the PREVIEW is drawn on a screen that now rotates with the
-    // device (fullSensor), so the authoritative "upright on screen" reference is the DISPLAY rotation —
-    // the canonical Camera2 preview source. The gravity accelerometer (quarterTurns) is kept as a
-    // fallback, but it can lag, sit in the hysteresis band, or stall, which mis-rotated the preview
-    // relative to the screen. We use ONE rotation source (display turns) — never display + gravity added
-    // (that would double-rotate). displayTurns == Surface.ROTATION_0..3 == the gravity bucket when the UI
-    // follows the device, so portrait is unchanged and landscape is correct in BOTH directions.
+    // Orientation (Iteration 25 revision): the camera UI is LOCKED TO PORTRAIT (no auto-rotation — the
+    // landscape reflow and per-icon rotation were removed by request). The display therefore stays at
+    // rotation 0, and the preview/recording upright reference is the DISPLAY rotation (the canonical
+    // Camera2 source), read here so the image is upright in portrait and the per-device rotationOffset
+    // calibration still applies. ONE rotation source (display turns); never display + gravity added.
     @Volatile private var displayTurns = 0
     private var displayListener: DisplayManager.DisplayListener? = null
 
@@ -106,7 +103,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 if (displayId == Display.DEFAULT_DISPLAY) {
                     val t = readDisplayTurns()
                     if (t != displayTurns) {
-                        android.util.Log.i("TwinTakeOrient", "display rotation -> $t (${t * 90} deg); gravity=${_state.value.quarterTurns}")
+                        android.util.Log.i("TwinTakeOrient", "display rotation -> $t (${t * 90} deg)")
                         displayTurns = t
                     }
                 }
@@ -222,7 +219,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         // Never nag on a cold launch: suppress the banner for the first few seconds (safety still acts).
         thermalGraceUntilMs = System.currentTimeMillis() + 8_000
         thermal.start(Executors.newSingleThreadExecutor())
-        setupOrientation()
         setupDisplayRotation()
         started = true
         val s = _state.value.settings
@@ -241,19 +237,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     fun cameraDiagnosticText(): String =
         runCatching { CapabilityProbe.probeDiagnostics(getApplication()).toText() }
             .getOrElse { "Diagnostic unavailable: ${it.message}" }
-
-    private fun setupOrientation() {
-        orientationListener = object : OrientationEventListener(getApplication()) {
-            override fun onOrientationChanged(orientation: Int) {
-                if (orientation == ORIENTATION_UNKNOWN) return
-                // Hysteresis (Iteration 24 P2): keep the current upright until the device is clearly
-                // (>=10 deg) into the next bucket, so noise near a 45 deg boundary never snaps the
-                // preview/photo 90 deg back and forth. A deliberate rotation still switches promptly.
-                val turns = com.twintake.camera.domain.Orientation.quarterTurnsStable(orientation, _state.value.quarterTurns)
-                if (turns != _state.value.quarterTurns) _state.update { it.copy(quarterTurns = turns) }
-            }
-        }.also { if (it.canDetectOrientation()) it.enable() }
-    }
 
     private var previewASurface: android.view.Surface? = null
     private var previewBSurface: android.view.Surface? = null
@@ -430,6 +413,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         hardwareZoomThrottle.reset()
         gyro.enabled = s.settings.stabilization
         gyro.horizonLock = s.settings.horizonLock
+        gyro.fullHorizon = s.settings.stabilizationMode.fullHorizon
         gyro.zoomLock = s.settings.zoomLock
         gyro.start()
         refreshPhotoOptions()
@@ -564,7 +548,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         val primaryFront = s.activeFacingFront && !s.activeFrontBack
         val sensorOrientation = (if (primaryFront) caps?.front?.sensorOrientation else caps?.back?.sensorOrientation) ?: 90
         // Display-referenced rotation (Iteration 24 fix): matches the preview the user tapped.
-        val turns = if (displayTurns in 0..3) displayTurns else s.quarterTurns
+        val turns = if (displayTurns in 0..3) displayTurns else 0
         val rot = (CropGeometry.outputRotation(sensorOrientation, primaryFront, turns, 0) + s.settings.rotationOffset) % 360
         val sx: Float; val sy: Float
         when (rot) {
@@ -790,6 +774,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 gyro.ultra = s.settings.ultraStabilization
                 gyro.horizonLock = s.settings.horizonLock
                 gyro.zoomLock = s.settings.zoomLock
+                val fullHorizon = s.settings.stabilizationMode.fullHorizon
+                gyro.fullHorizon = fullHorizon
                 // Rely CLEANLY on the device's hardware OIS + video/preview EIS by default. The custom gyro
                 // warp is applied only when the user opts in (softwareEis) OR the lens has no hardware
                 // video/preview stabilization (fallback). This stops custom offsets from lagging the frames
@@ -803,7 +789,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 val wA = EisMath.alphaForDt(0.016f, EisMath.OUTPUT_SMOOTH_TAU)
                 smoothWarpDx += ((if (useSoftwareEis) warp.dx else 0f) - smoothWarpDx) * wA
                 smoothWarpDy += ((if (useSoftwareEis) warp.dy else 0f) - smoothWarpDy) * wA
-                smoothWarpRoll += ((if (useSoftwareEis) warp.rollDeg else 0f) - smoothWarpRoll) * wA
+                // Full Horizon Lock roll is applied even when hardware EIS handles translation (the roll is
+                // independent of the translational warp), so it must NOT be gated on useSoftwareEis.
+                smoothWarpRoll += ((if (fullHorizon || useSoftwareEis) warp.rollDeg else 0f) - smoothWarpRoll) * wA
                 // Reserve crop headroom only when the software warp is actually applied.
                 val eisInset = if (useSoftwareEis) EisMath.margin(s.settings.horizonLock, ZoomModel.zoomLockActive(displayZoom, s.settings.zoomLock)) else 0f
                 // Display-referenced orientation (Iteration 24 fix): the screen rotates with the device, so
@@ -815,7 +803,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 // Safety net: re-read the display rotation ~2x/sec so the preview stays correct even if a
                 // device ever drops a DisplayListener callback (the reported "rotation doesn't update" bug).
                 if (displayPollTick++ % 30 == 0) displayTurns = readDisplayTurns()
-                val turns = if (displayTurns in 0..3) displayTurns else s.quarterTurns
+                val turns = if (displayTurns in 0..3) displayTurns else 0
                 gyro.quarterTurns = turns
                 val sensorOrientation = lens?.sensorOrientation ?: 90
                 val rot = CropGeometry.outputRotation(sensorOrientation, primaryFront, turns, 0)
@@ -836,6 +824,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     frontSensorOrientation = c?.front?.sensorOrientation ?: 270,
                     glScale = split.glCropScale,
                     eisDx = smoothWarpDx, eisDy = smoothWarpDy, eisInset = eisInset, rollDeg = smoothWarpRoll,
+                    horizonLock = fullHorizon,
                     mirror = primaryFront && s.settings.mirrorFront,
                     blur = if (s.mode == CaptureMode.PHOTO) s.photo.settings.manual.blur else s.manual.blur,
                     sharpen = ZoomModel.outputSharpen(displayZoom),
@@ -943,6 +932,20 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         val trackerOn = ZoomModel.guideActive(displayZoom, s.showPipTracker) && !s.activeFrontBack
         val split = if (trackerOn) com.twintake.camera.domain.ZoomSplit(hwMin, (displayZoom / hwMin).coerceAtLeast(1f))
         else ZoomModel.split(displayZoom, hwMin, hwMax)
+        // Multi-frame enhancement burst decision (Iteration 25, revised). The burst captures FULL SENSOR
+        // (no HAL zoom) and crops in software, so the frames carry real subpixel detail and the working crop
+        // is captureSize/zoom. Only burst for JPEG (not RAW/HDR), rear lens, when that crop fits the budget.
+        // Off by default; never affects normal single-frame shots.
+        val enhanceMode = ps.enhance
+        val burstCropScale = (1f / displayZoom.coerceAtLeast(1f)).coerceIn(0.01f, 1f)
+        val regionLong = maxOf(resolved.captureSize.width, resolved.captureSize.height) * burstCropScale
+        val srFits = regionLong <= com.twintake.camera.photo.PhotoEnhancer.WORK_MAX
+        val canBurst = enhanceMode != com.twintake.camera.domain.EnhanceMode.OFF &&
+            resolved.format == PhotoFormat.JPEG && !resolved.rawEnabled && !front && srFits
+        val burst = if (canBurst && com.twintake.camera.domain.EnhanceMode.shouldEnhance(enhanceMode, displayZoom, com.twintake.camera.domain.EnhanceMode.MIN_FRAMES, 0f))
+            com.twintake.camera.domain.EnhanceMode.recommendedFrames(displayZoom, lowLight = false)
+                .coerceIn(com.twintake.camera.domain.EnhanceMode.MIN_FRAMES, com.twintake.camera.photo.PhotoEnhancer.MAX_WORK_FRAMES)
+        else 1
         return PhotoConfig(
             captureSize = resolved.captureSize,
             format = resolved.format,
@@ -953,15 +956,20 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             sensorOrientation = lens.sensorOrientation,
             front = front,
             mirrorFront = s.settings.mirrorFront,
-            quarterTurns = if (displayTurns in 0..3) displayTurns else s.quarterTurns,
+            quarterTurns = if (displayTurns in 0..3) displayTurns else 0,
             // Display-referenced upright still (Iteration 24 fix): matches the preview exactly (WYSIWYG).
             // The display rotation is the single source; it is NOT added to gravity (would double-rotate).
             displayRotationDeg = 0,
-            glScale = split.glCropScale,
+            // Burst frames are full-sensor, so apply the WHOLE zoom as a software crop; single-frame keeps
+            // the usual hardware/digital split. Both yield the same field of view as the preview.
+            glScale = if (burst > 1) burstCropScale else split.glCropScale,
             panX = if (trackerOn) GuideMap.clampPan(s.guidePanX, displayZoom) else 0f,
             panY = if (trackerOn) GuideMap.clampPan(s.guidePanY, displayZoom) else 0f,
             style = ps.style,
             keepOriginal = ps.keepOriginal,
+            enhance = enhanceMode,
+            burstFrames = burst,
+            totalZoom = displayZoom,
         )
     }
 
@@ -1032,6 +1040,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 config, jpegSurface, photoEngine.rawSurface,
                 onCaptureResult = { result -> photoEngine.onCaptureResult(result) },
                 onError = { msg -> photoEngine.captureFailed(msg) },
+                burstCount = config.burstFrames,
             )
         }
     }
@@ -1073,6 +1082,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun setPhotoSaveToGallery(v: Boolean) = updatePhotoSettings { it.copy(saveToGallery = v) }
     fun setPhotoKeepOriginal(v: Boolean) = updatePhotoSettings { it.copy(keepOriginal = v) }
+    fun setPhotoEnhance(m: com.twintake.camera.domain.EnhanceMode) = updatePhotoSettings { it.copy(enhance = m) }
     fun togglePhotoGrid() = updatePhotoSettings { it.copy(grid = !it.grid) }
     fun togglePhotoSettings() = _state.update { it.copy(photo = it.photo.copy(settingsOpen = !it.photo.settingsOpen)) }
 
@@ -1100,7 +1110,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         tickerJob?.cancel()
         countdownJob?.cancel()
         photoCountdownJob?.cancel()
-        orientationListener?.disable()
         displayListener?.let { l ->
             (getApplication<Application>().getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager)?.unregisterDisplayListener(l)
         }
