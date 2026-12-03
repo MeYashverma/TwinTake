@@ -39,35 +39,54 @@ object PhotoProcessor {
         var upright: Bitmap? = null
         try {
             upright = toUpright(decoded, jpegBytes, config)
-            val w = upright.width
-            val h = upright.height
-            val region = PhotoCropGeometry.zoomedRegion(w, h, config.glScale, config.panX, config.panY)
-            val results = ArrayList<ProcessedPhoto>(plan.outputs.size)
-            for (spec in plan.outputs) {
-                val rect = PhotoCropGeometry.aspectCrop(region, spec.portrait)
-                // createBitmap crops the gain map too on API 34+ (Ultra HDR preserved through the crop).
-                val crop = Bitmap.createBitmap(upright, rect.left, rect.top, rect.width, rect.height)
-                try {
-                    val graded = encode(crop, config, plan.style, applyGrade = true, tempDir, spec.fileName)
-                    var original: ByteArray? = null
-                    var originalName: String? = null
-                    if (plan.keepOriginal && !plan.style.isNeutral) {
-                        val orig = encode(crop, config, plan.style, applyGrade = false, tempDir, spec.fileName)
-                        original = orig.bytes
-                        originalName = FileNaming.originalFileName(renameForFormat(spec.fileName, orig.format))
-                    }
-                    val finalName = renameForFormat(spec.fileName, graded.format)
-                    results += ProcessedPhoto(spec.portrait, finalName, graded.bytes, crop.width, crop.height, original, originalName, graded.format)
-                } finally {
-                    crop.recycle()
-                }
-            }
-            return results
+            val region = PhotoCropGeometry.zoomedRegion(upright.width, upright.height, config.glScale, config.panX, config.panY)
+            return processRegion(upright, region, config, plan, tempDir)
         } finally {
             upright?.let { if (it !== decoded) it.recycle() }
             decoded.recycle()
         }
     }
+
+    /**
+     * Crop→grade→encode a rectangular [region] of an already-upright [source] into the planned aspect outputs.
+     * Shared by the single-frame path and the multi-frame enhancer (which passes its reconstructed region as
+     * the full source with region = whole bitmap). Crops only remove pixels; the gain map survives on API 34+.
+     */
+    fun processRegion(source: Bitmap, region: android.graphics.Rect, config: PhotoConfig, plan: PhotoOutputPlan, tempDir: File): List<ProcessedPhoto> {
+        val results = ArrayList<ProcessedPhoto>(plan.outputs.size)
+        for (spec in plan.outputs) {
+            val rect = PhotoCropGeometry.aspectCrop(region, spec.portrait)
+            // createBitmap crops the gain map too on API 34+ (Ultra HDR preserved through the crop).
+            val crop = Bitmap.createBitmap(source, rect.left, rect.top, rect.width, rect.height)
+            try {
+                val graded = encode(crop, config, plan.style, applyGrade = true, tempDir, spec.fileName)
+                var original: ByteArray? = null
+                var originalName: String? = null
+                if (plan.keepOriginal && !plan.style.isNeutral) {
+                    val orig = encode(crop, config, plan.style, applyGrade = false, tempDir, spec.fileName)
+                    original = orig.bytes
+                    originalName = FileNaming.originalFileName(renameForFormat(spec.fileName, orig.format))
+                }
+                val finalName = renameForFormat(spec.fileName, graded.format)
+                results += ProcessedPhoto(spec.portrait, finalName, graded.bytes, crop.width, crop.height, original, originalName, graded.format)
+            } finally {
+                crop.recycle()
+            }
+        }
+        return results
+    }
+
+    /** Decode + upright a captured JPEG into a Bitmap the caller owns (used by the burst enhancer). */
+    fun decodeUpright(jpegBytes: ByteArray, config: PhotoConfig): Bitmap {
+        val decoded = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size)
+            ?: throw IllegalStateException("Couldn't decode the captured photo")
+        val upright = toUpright(decoded, jpegBytes, config)
+        if (upright !== decoded) decoded.recycle()
+        return upright
+    }
+
+    /** Encode an upright region to JPEG bytes at the configured quality (for the kept original). */
+    fun encodeRegionJpeg(region: Bitmap, config: PhotoConfig): ByteArray = compressJpeg(region, config.jpegQuality)
 
     /** Decode-space → upright: apply EXIF, then the aspect-based upright fallback, then front mirror. */
     private fun toUpright(decoded: Bitmap, jpegBytes: ByteArray, config: PhotoConfig): Bitmap {

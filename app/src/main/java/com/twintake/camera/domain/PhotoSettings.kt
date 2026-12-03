@@ -58,6 +58,8 @@ data class PhotoSettings(
     val saveToGallery: Boolean = true,
     /** Keep the un-graded capture alongside a styled output so the original is never lost. */
     val keepOriginal: Boolean = true,
+    /** Multi-frame enhancement (Off/Auto/Enhanced). Off by default to preserve single-frame behavior. */
+    val enhance: EnhanceMode = EnhanceMode.OFF,
     // Photo manual controls (separate persistence from the video ManualState).
     val manual: ManualState = ManualState(),
     // Photo Photographic Style (separate from the video style).

@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.twintake.camera.domain.EnhanceMode
 import com.twintake.camera.domain.PhotoCropGeometry
 import com.twintake.camera.domain.PhotoFormat
 import com.twintake.camera.domain.PhotoResolution
@@ -42,6 +43,7 @@ fun PhotoSettingsDrawer(
     onRaw: (Boolean) -> Unit,
     onSaveToGallery: (Boolean) -> Unit,
     onKeepOriginal: (Boolean) -> Unit,
+    onEnhance: (EnhanceMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     AnimatedVisibility(visible = state.photo.settingsOpen) {
@@ -105,6 +107,25 @@ fun PhotoSettingsDrawer(
 
             ToggleRow("Save to gallery", ps.saveToGallery, onSaveToGallery)
             ToggleRow("Keep original when styled", ps.keepOriginal, onKeepOriginal)
+
+            // Multi-frame zoom enhancement (Iteration 25). Honest: recovers measured subpixel detail from a
+            // short burst at high zoom; never invents texture. The full-resolution original is always kept.
+            SettingRow("Enhance zoom") {
+                PhotoSegmented(
+                    options = EnhanceMode.entries.map { it.label to it },
+                    selected = ps.enhance,
+                    enabledFor = { true },
+                    onSelect = onEnhance,
+                )
+            }
+            Text(
+                when (ps.enhance) {
+                    EnhanceMode.OFF -> "Single-frame capture. No extra processing."
+                    EnhanceMode.AUTO -> "At high zoom, merges a short burst to recover real detail and cut noise. Keeps the original. Skips moving scenes."
+                    EnhanceMode.ENHANCED -> "Always merges a burst when zoomed in. Best for static subjects; keeps the original. Moving subjects may be skipped."
+                },
+                style = MaterialTheme.typography.labelSmall, color = Muted,
+            )
 
             state.photo.photoNotes.forEach { Text(it, style = MaterialTheme.typography.labelSmall, color = Muted) }
         }

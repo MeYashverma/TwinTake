@@ -949,6 +949,18 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         val trackerOn = ZoomModel.guideActive(displayZoom, s.showPipTracker) && !s.activeFrontBack
         val split = if (trackerOn) com.twintake.camera.domain.ZoomSplit(hwMin, (displayZoom / hwMin).coerceAtLeast(1f))
         else ZoomModel.split(displayZoom, hwMin, hwMax)
+        // Multi-frame enhancement burst decision (Iteration 25). Only burst when SR can genuinely help:
+        // JPEG (not RAW/HDR), rear lens, and the zoomed crop fits the working budget (so 2× SR adds real
+        // resolution rather than downscaling a full-res frame). Off by default; never affects normal shots.
+        val enhanceMode = ps.enhance
+        val regionLong = maxOf(resolved.captureSize.width, resolved.captureSize.height) * split.glCropScale
+        val srFits = regionLong <= com.twintake.camera.photo.PhotoEnhancer.WORK_MAX
+        val canBurst = enhanceMode != com.twintake.camera.domain.EnhanceMode.OFF &&
+            resolved.format == PhotoFormat.JPEG && !resolved.rawEnabled && !front && srFits
+        val burst = if (canBurst && com.twintake.camera.domain.EnhanceMode.shouldEnhance(enhanceMode, displayZoom, com.twintake.camera.domain.EnhanceMode.MIN_FRAMES, 0f))
+            com.twintake.camera.domain.EnhanceMode.recommendedFrames(displayZoom, lowLight = false)
+                .coerceIn(com.twintake.camera.domain.EnhanceMode.MIN_FRAMES, com.twintake.camera.photo.PhotoEnhancer.MAX_WORK_FRAMES)
+        else 1
         return PhotoConfig(
             captureSize = resolved.captureSize,
             format = resolved.format,
@@ -968,6 +980,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             panY = if (trackerOn) GuideMap.clampPan(s.guidePanY, displayZoom) else 0f,
             style = ps.style,
             keepOriginal = ps.keepOriginal,
+            enhance = enhanceMode,
+            burstFrames = burst,
+            totalZoom = displayZoom,
         )
     }
 
@@ -1038,6 +1053,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 config, jpegSurface, photoEngine.rawSurface,
                 onCaptureResult = { result -> photoEngine.onCaptureResult(result) },
                 onError = { msg -> photoEngine.captureFailed(msg) },
+                burstCount = config.burstFrames,
             )
         }
     }
@@ -1079,6 +1095,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun setPhotoSaveToGallery(v: Boolean) = updatePhotoSettings { it.copy(saveToGallery = v) }
     fun setPhotoKeepOriginal(v: Boolean) = updatePhotoSettings { it.copy(keepOriginal = v) }
+    fun setPhotoEnhance(m: com.twintake.camera.domain.EnhanceMode) = updatePhotoSettings { it.copy(enhance = m) }
     fun togglePhotoGrid() = updatePhotoSettings { it.copy(grid = !it.grid) }
     fun togglePhotoSettings() = _state.update { it.copy(photo = it.photo.copy(settingsOpen = !it.photo.settingsOpen)) }
 

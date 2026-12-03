@@ -199,6 +199,7 @@ fun CameraScreen(viewModel: CameraViewModel, onSettings: () -> Unit) {
                         onRaw = { v -> viewModel.setPhotoRaw(v) },
                         onSaveToGallery = { v -> viewModel.setPhotoSaveToGallery(v) },
                         onKeepOriginal = { v -> viewModel.setPhotoKeepOriginal(v) },
+                        onEnhance = viewModel::setPhotoEnhance,
                         modifier = Modifier.padding(horizontal = 12.dp),
                     )
                 } else {
@@ -426,6 +427,7 @@ private fun LandscapeCameraHud(
                     onRaw = { v -> viewModel.setPhotoRaw(v) },
                     onSaveToGallery = { v -> viewModel.setPhotoSaveToGallery(v) },
                     onKeepOriginal = { v -> viewModel.setPhotoKeepOriginal(v) },
+                    onEnhance = viewModel::setPhotoEnhance,
                 )
             } else {
                 FormatDrawer(
