@@ -187,6 +187,45 @@
   </div>
 </section>
 
+<!-- ================= ITERATION 25 (IN DEVELOPMENT) ================= -->
+<section class="section section-alt" id="next">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="kicker"><svg class="ic"><use href="#i-sparkles"/></svg>In development · Iteration 25</span>
+      <h2>Three engineered upgrades, <span class="grad">honestly labeled</span>.</h2>
+      <p>Built on the existing architecture and unit-tested (342 tests). The pure logic is verified; on-device
+      behavior on the OPPO K13 Turbo Pro is <strong>not yet device-tested</strong>. Nothing here is released or
+      claimed as device-verified until it is measured on hardware.</p>
+    </div>
+    <div class="bento">
+      <article class="card reveal">
+        <div class="card-ic"><svg class="ic"><use href="#i-waves"/></svg></div>
+        <span class="tag-new">Needs device test</span>
+        <h3>Full Horizon Lock</h3>
+        <p>An Off / Standard / Horizon Lock selector. Horizon Lock holds the horizon level through a full 360°
+        roll using gyro + gravity, with an exact dynamic crop — no black corners, no stretch. The crop cost is
+        documented (≈1.53× worst for 16:9), and a persistent badge shows the active mode while recording.</p>
+      </article>
+      <article class="card reveal" style="--d:.05s">
+        <div class="card-ic"><svg class="ic"><use href="#i-rotate"/></svg></div>
+        <span class="tag-new">Needs device test</span>
+        <h3>Orientation-aware controls</h3>
+        <p>The layout reflows <em>and</em> each control icon rotates individually to stay readable in portrait and
+        both landscape directions — never the whole UI at once. Hysteresis stops flicker; rotation never restarts
+        the camera or loses your manual, zoom, focus or recording state.</p>
+      </article>
+      <article class="card reveal" style="--d:.1s">
+        <div class="card-ic"><svg class="ic"><use href="#i-sparkles"/></svg></div>
+        <span class="tag-new">Needs device test</span>
+        <h3>Multi-frame zoom enhancement</h3>
+        <p>An honest Off / Auto / Enhanced control. At high zoom it merges a short burst to recover <em>real</em>
+        subpixel detail and cut noise (classical multi-frame super-resolution) — not AI-hallucinated texture, no
+        cloud, no model download. The full-resolution original is always kept.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
 <!-- ================= SCREENS ================= -->
 <section class="section section-alt" id="screens">
   <div class="wrap">
