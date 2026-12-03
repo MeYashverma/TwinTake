@@ -1,6 +1,7 @@
 package com.twintake.camera.photo
 
 import android.graphics.Bitmap
+import com.twintake.camera.domain.DetailEnhance
 import com.twintake.camera.domain.EnhanceMode
 import com.twintake.camera.domain.PixelRect
 import com.twintake.camera.domain.MultiFrameSR
@@ -11,13 +12,17 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Multi-frame photo enhancement (Iteration 25, Priority 3) — the framework layer over the proven
- * [MultiFrameSR] core. Given a short burst of the SAME scene captured back-to-back, it:
- *   1. decodes + uprights + zoom-crops every frame into a bounded working region,
+ * Multi-frame photo enhancement (Iteration 25, revised) — the framework layer over the proven
+ * [MultiFrameSR] core. The burst is captured at FULL SENSOR (no HAL zoom) so the frames carry real subpixel
+ * detail; a HAL-zoomed JPEG is already upscaled/soft and SR cannot recover information that isn't there.
+ * Given that burst of the SAME scene, it:
+ *   1. decodes + uprights + software zoom-crops every frame into a bounded working region,
  *   2. picks the sharpest base, aligns the others to it (integer + subpixel, on a half-res proxy for speed),
  *   3. estimates scene motion from alignment residuals and DECLINES if too high (keeps the original),
  *   4. reconstructs a 2× super-resolved luma grid from the subpixel-offset samples (real measured detail,
- *      never invented texture), transfers it onto the base colour, and applies a restrained unsharp mask,
+ *      never invented texture), then applies an honest detail stage ([DetailEnhance]: multi-scale sharpen +
+ *      clarity, stronger for Enhanced than Auto) so the recovered detail is actually visible, and transfers
+ *      it onto the base colour,
  *   5. encodes the enhanced outputs through the SAME crop→grade→encode path as a normal photo, and keeps
  *      the full-resolution un-enhanced original alongside.
  *
@@ -29,7 +34,7 @@ import kotlin.math.roundToInt
 object PhotoEnhancer {
 
     /** Working-crop long-edge budget. High-zoom crops are naturally small; this bounds memory/latency. */
-    const val WORK_MAX = 1200
+    const val WORK_MAX = 1400
     /** Hard cap on frames used in the merge (memory independent of the captured burst length). */
     const val MAX_WORK_FRAMES = 8
     /** SR output scale. */
@@ -74,6 +79,8 @@ object PhotoEnhancer {
             for (b in work) lumas += toLuma(b)
             val baseIdx = MultiFrameSR.bestBaseFrame(lumas, w, h)
             val base = lumas[baseIdx]
+            // Free non-base frames early (their luma is retained); the base bitmap stays for colour transfer.
+            for (i in work.indices) if (i != baseIdx) runCatching { work[i].recycle() }
 
             // Align on a half-resolution proxy (4× faster SAD), then scale offsets back to working res.
             val hw = max(8, w / 2); val hh = max(8, h / 2)
@@ -96,8 +103,11 @@ object PhotoEnhancer {
 
             if (isCancelled()) return null
             val srLuma = MultiFrameSR.reconstruct(ordered, offsets, w, h, SR_SCALE, SR_SIGMA)
+            // Honest detail stage: make the recovered subpixel detail visible (multi-scale sharpen + clarity).
+            // Enhanced is stronger than Auto. Sharpening/contrast only — the real information is from the burst.
+            val strength = if (config.enhance == EnhanceMode.ENHANCED) 1f else 0.6f
+            DetailEnhance.enhance(srLuma, w * SR_SCALE, h * SR_SCALE, strength)
             enhanced = applyLuma(work[baseIdx], srLuma, w, h, SR_SCALE)
-            unsharp(enhanced)
 
             // Enhanced outputs through the normal path (region = whole enhanced bitmap).
             val ow = enhanced.width; val oh = enhanced.height
@@ -195,30 +205,4 @@ object PhotoEnhancer {
         return Bitmap.createBitmap(out, ow, oh, Bitmap.Config.ARGB_8888)
     }
 
-    /** Restrained unsharp mask (amount 0.35, 3×3) — sharpening, clearly distinct from the SR step. */
-    private fun unsharp(b: Bitmap) {
-        val w = b.width; val h = b.height
-        if (w < 3 || h < 3) return
-        val px = IntArray(w * h)
-        b.getPixels(px, 0, w, 0, 0, w, h)
-        val src = px.copyOf()
-        val amount = 0.35f
-        for (y in 1 until h - 1) for (x in 1 until w - 1) {
-            val i = y * w + x
-            val c = src[i]
-            var rr = 0; var gg = 0; var bb = 0
-            for (ch in 0..2) {
-                val shift = 16 - ch * 8
-                val centre = (c shr shift) and 0xFF
-                val blur = (
-                    ((src[i - 1] shr shift) and 0xFF) + ((src[i + 1] shr shift) and 0xFF) +
-                    ((src[i - w] shr shift) and 0xFF) + ((src[i + w] shr shift) and 0xFF) + centre
-                ) / 5
-                val v = (centre + amount * (centre - blur)).roundToInt().coerceIn(0, 255)
-                when (ch) { 0 -> rr = v; 1 -> gg = v; 2 -> bb = v }
-            }
-            px[i] = (0xFF shl 24) or (rr shl 16) or (gg shl 8) or bb
-        }
-        b.setPixels(px, 0, w, 0, 0, w, h)
-    }
 }
