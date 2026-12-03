@@ -7,6 +7,7 @@ import android.os.HandlerThread
 import android.view.Surface
 import com.twintake.camera.domain.CropGeometry
 import com.twintake.camera.domain.EisMath
+import com.twintake.camera.domain.HorizonLock
 import com.twintake.camera.domain.Orientation
 import java.util.concurrent.CountDownLatch
 
@@ -400,9 +401,14 @@ class RenderThread {
         // to the current warp+roll so the window always stays inside the live image — no black bars or
         // corners on any edge, while keeping true 1:1 proportions (uniform scale, aspect unchanged).
         val guardInset = maxOf(p.eisInset, EisMath.EDGE_GUARD_INSET)
-        val overscan = EisMath.coverOverscan(p.eisDx, p.eisDy, p.rollDeg, fullAspect, guardInset)
-        vw = (vw * overscan).toInt().coerceAtLeast(win.width)
-        vh = (vh * overscan).toInt().coerceAtLeast(win.height)
+        // Full Horizon Lock (Iteration 25): the continuous, unclamped roll is absorbed by a dynamic
+        // inscribed-rectangle crop (HorizonLock.cropScale) so the rotated window stays covered at ANY angle
+        // — including upside-down and full 360°. The fixed overscan then handles translation only (passing
+        // the big roll to it would double-count and over-zoom). Standard mode is unchanged (horizonScale=1).
+        val horizonScale = if (p.horizonLock) HorizonLock.cropScale(fullAspect, windowAspect, p.rollDeg) else 1f
+        val overscan = EisMath.coverOverscan(p.eisDx, p.eisDy, if (p.horizonLock) 0f else p.rollDeg, fullAspect, guardInset)
+        vw = (vw * overscan * horizonScale).toInt().coerceAtLeast(win.width)
+        vh = (vh * overscan * horizonScale).toInt().coerceAtLeast(win.height)
         val vx = (win.width - vw) / 2
         val vy = (win.height - vh) / 2
         GLES20.glViewport(vx, vy, vw, vh)

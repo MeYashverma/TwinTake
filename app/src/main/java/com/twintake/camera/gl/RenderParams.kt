@@ -20,6 +20,10 @@ data class RenderParams(
     val eisDy: Float = 0f,
     val eisInset: Float = 0f,   // crop headroom reserved so the EIS warp never exposes edges
     val rollDeg: Float = 0f,
+    // Full-range Horizon Lock (Iteration 25): when true, [rollDeg] is the continuous, unclamped counter-roll
+    // and the renderer zooms the cover viewport by HorizonLock.cropScale so the rotated window stays covered
+    // at any angle. When false, [rollDeg] is the small clamped leveling and no extra crop is applied.
+    val horizonLock: Boolean = false,
     val mirror: Boolean = false,
     val blur: Float = 0f,
     val sharpen: Float = 0f,

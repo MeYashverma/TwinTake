@@ -10,6 +10,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.twintake.camera.domain.LensMode
 import com.twintake.camera.domain.ManualState
 import com.twintake.camera.domain.Resolution
+import com.twintake.camera.domain.StabilizationMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -19,6 +20,9 @@ private val Context.settingsStore by preferencesDataStore(name = "twintake_setti
 data class AppSettings(
     val autoShowReview: Boolean = true,
     val saveToGallery: Boolean = true,
+    /** Dedicated stabilization mode (Iteration 25): Off / Standard / Horizon Lock. The single source of
+     *  truth; the legacy [stabilization] / [horizonLock] flags below are derived from it on decode. */
+    val stabilizationMode: StabilizationMode = StabilizationMode.STANDARD,
     val stabilization: Boolean = true,
     val ultraStabilization: Boolean = false,
     /** Extra software gyro EIS on top of hardware stabilization. Off by default so the device's built-in
@@ -59,6 +63,7 @@ class SettingsRepository(private val context: Context) {
         val autoReview = booleanPreferencesKey("auto_review")
         val gallery = booleanPreferencesKey("gallery")
         val stab = booleanPreferencesKey("stab")
+        val stabMode = stringPreferencesKey("stab_mode")
         val ultraStab = booleanPreferencesKey("ultra_stab")
         val softwareEis = booleanPreferencesKey("software_eis")
         val meter = booleanPreferencesKey("meter")
@@ -100,7 +105,8 @@ class SettingsRepository(private val context: Context) {
             val next = transform(current)
             p[Keys.autoReview] = next.autoShowReview
             p[Keys.gallery] = next.saveToGallery
-            p[Keys.stab] = next.stabilization
+            p[Keys.stabMode] = next.stabilizationMode.name
+            p[Keys.stab] = next.stabilizationMode.stabilization
             p[Keys.ultraStab] = next.ultraStabilization
             p[Keys.softwareEis] = next.softwareEis
             p[Keys.meter] = next.audioMeter
@@ -111,7 +117,7 @@ class SettingsRepository(private val context: Context) {
             p[Keys.cross] = next.overlayCrosshair
             p[Keys.level] = next.overlayLevel
             p[Keys.framing] = next.overlayFraming
-            p[Keys.horizon] = next.horizonLock
+            p[Keys.horizon] = next.stabilizationMode.leveling
             p[Keys.zoomLock] = next.zoomLock
             p[Keys.rotationOffset] = next.rotationOffset
             p[Keys.timelapse] = next.timelapseSpeed
@@ -135,10 +141,15 @@ class SettingsRepository(private val context: Context) {
     }
 
     private fun decode(p: androidx.datastore.preferences.core.Preferences): AppSettings {
+        // Stabilization mode is the source of truth. Migrate from the legacy booleans on first read after
+        // upgrade (old horizonLock was small-angle leveling -> STANDARD, preserving familiar framing).
+        val stabMode = p[Keys.stabMode]?.let { StabilizationMode.fromName(it) }
+            ?: StabilizationMode.fromLegacy(p[Keys.stab] ?: true, p[Keys.horizon] ?: true)
         return AppSettings(
             autoShowReview = p[Keys.autoReview] ?: true,
             saveToGallery = p[Keys.gallery] ?: true,
-            stabilization = p[Keys.stab] ?: true,
+            stabilizationMode = stabMode,
+            stabilization = stabMode.stabilization,
             ultraStabilization = p[Keys.ultraStab] ?: false,
             softwareEis = p[Keys.softwareEis] ?: false,
             audioMeter = p[Keys.meter] ?: true,
@@ -149,7 +160,7 @@ class SettingsRepository(private val context: Context) {
             overlayCrosshair = p[Keys.cross] ?: false,
             overlayLevel = p[Keys.level] ?: true,
             overlayFraming = p[Keys.framing] ?: true,
-            horizonLock = p[Keys.horizon] ?: true,
+            horizonLock = stabMode.leveling,
             zoomLock = p[Keys.zoomLock] ?: false,
             rotationOffset = p[Keys.rotationOffset] ?: 0,
             timelapseSpeed = p[Keys.timelapse] ?: 30,

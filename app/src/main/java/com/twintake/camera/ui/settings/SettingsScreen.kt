@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.twintake.camera.data.AppSettings
+import com.twintake.camera.domain.StabilizationMode
 import com.twintake.camera.ui.components.HudIconButton
 import com.twintake.camera.ui.theme.Muted
 import com.twintake.camera.ui.theme.OnCamera
@@ -49,7 +50,6 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit, onDiagnosti
             Section("Recording")
             SwitchRow("Auto-show review after recording", settings.autoShowReview) { v -> viewModel.update { it.copy(autoShowReview = v) } }
             SwitchRow("Save to Gallery", settings.saveToGallery) { v -> viewModel.update { it.copy(saveToGallery = v) } }
-            SwitchRow("Stabilisation", settings.stabilization) { v -> viewModel.update { it.copy(stabilization = v) } }
             SwitchRow("Ultra stabilisation (stronger gyro EIS)", settings.ultraStabilization) { v -> viewModel.update { it.copy(ultraStabilization = v) } }
             SwitchRow("Software gyro EIS (extra; off = hardware only)", settings.softwareEis) { v -> viewModel.update { it.copy(softwareEis = v) } }
             SwitchRow("Audio level meter", settings.audioMeter) { v -> viewModel.update { it.copy(audioMeter = v) } }
@@ -58,7 +58,13 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit, onDiagnosti
             SwitchRow("Date & time in filenames", settings.dateTimeInFilenames) { v -> viewModel.update { it.copy(dateTimeInFilenames = v) } }
 
             Section("Stabilisation")
-            SwitchRow("Horizon lock", settings.horizonLock) { v -> viewModel.update { it.copy(horizonLock = v) } }
+            SelectorRow(StabilizationMode.entries.toList(), settings.stabilizationMode, { it.label }) { v -> viewModel.update { it.copy(stabilizationMode = v) } }
+            Text(
+                "Off: hardware only. Standard: everyday shake reduction with small-angle horizon leveling. " +
+                    "Horizon Lock: keeps the horizon level through a full 360° rotation by counter-rotating a " +
+                    "crop inside the whole-sensor frame — it zooms in more as you tilt (the pro trade-off).",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             SwitchRow("Zoom-lock stabilisation (50x+)", settings.zoomLock) { v -> viewModel.update { it.copy(zoomLock = v) } }
 
             Section("Viewfinder overlays")

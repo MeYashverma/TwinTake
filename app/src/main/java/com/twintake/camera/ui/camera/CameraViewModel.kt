@@ -430,6 +430,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         hardwareZoomThrottle.reset()
         gyro.enabled = s.settings.stabilization
         gyro.horizonLock = s.settings.horizonLock
+        gyro.fullHorizon = s.settings.stabilizationMode.fullHorizon
         gyro.zoomLock = s.settings.zoomLock
         gyro.start()
         refreshPhotoOptions()
@@ -790,6 +791,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 gyro.ultra = s.settings.ultraStabilization
                 gyro.horizonLock = s.settings.horizonLock
                 gyro.zoomLock = s.settings.zoomLock
+                val fullHorizon = s.settings.stabilizationMode.fullHorizon
+                gyro.fullHorizon = fullHorizon
                 // Rely CLEANLY on the device's hardware OIS + video/preview EIS by default. The custom gyro
                 // warp is applied only when the user opts in (softwareEis) OR the lens has no hardware
                 // video/preview stabilization (fallback). This stops custom offsets from lagging the frames
@@ -803,7 +806,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 val wA = EisMath.alphaForDt(0.016f, EisMath.OUTPUT_SMOOTH_TAU)
                 smoothWarpDx += ((if (useSoftwareEis) warp.dx else 0f) - smoothWarpDx) * wA
                 smoothWarpDy += ((if (useSoftwareEis) warp.dy else 0f) - smoothWarpDy) * wA
-                smoothWarpRoll += ((if (useSoftwareEis) warp.rollDeg else 0f) - smoothWarpRoll) * wA
+                // Full Horizon Lock roll is applied even when hardware EIS handles translation (the roll is
+                // independent of the translational warp), so it must NOT be gated on useSoftwareEis.
+                smoothWarpRoll += ((if (fullHorizon || useSoftwareEis) warp.rollDeg else 0f) - smoothWarpRoll) * wA
                 // Reserve crop headroom only when the software warp is actually applied.
                 val eisInset = if (useSoftwareEis) EisMath.margin(s.settings.horizonLock, ZoomModel.zoomLockActive(displayZoom, s.settings.zoomLock)) else 0f
                 // Display-referenced orientation (Iteration 24 fix): the screen rotates with the device, so
@@ -836,6 +841,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     frontSensorOrientation = c?.front?.sensorOrientation ?: 270,
                     glScale = split.glCropScale,
                     eisDx = smoothWarpDx, eisDy = smoothWarpDy, eisInset = eisInset, rollDeg = smoothWarpRoll,
+                    horizonLock = fullHorizon,
                     mirror = primaryFront && s.settings.mirrorFront,
                     blur = if (s.mode == CaptureMode.PHOTO) s.photo.settings.manual.blur else s.manual.blur,
                     sharpen = ZoomModel.outputSharpen(displayZoom),
