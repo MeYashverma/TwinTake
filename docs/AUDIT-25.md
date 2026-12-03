@@ -2,7 +2,8 @@
 
 **Branch:** `arena/10e380f3-twintake` (from `main` @ `b1dba3a`, the v1.2.0 merge).
 **Target device:** OPPO K13 Turbo Pro 5G (CPH2731), Snapdragon 8s Gen 4, 8 GB, Android 16 / ColorOS 16, Camera2 LEVEL 3.
-**Rule:** no merge / no release without explicit permission. This iteration opens a PR only.
+**Release status:** merged to `main` and shipped as the signed **v1.3.0** APK (versionCode 4) with explicit
+user authorization ("release a stable release apk. and merge the branch."). Earlier iterations held at PR-only.
 
 > **Verification legend:** **[implemented+tested]** = pure logic, unit-tested locally AND on CI.
 > **[implemented, needs device]** = framework code compiled on CI; behavior/quality on the CPH2731 NOT yet

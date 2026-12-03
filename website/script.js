@@ -53,13 +53,13 @@
   // Hero tilt (fine pointers only)
   var stage = document.getElementById('heroStage');
   if (stage && !reduce && window.matchMedia('(pointer: fine)').matches) {
-    var p = stage.querySelector('.device-p'), l = stage.querySelector('.device-l');
+    var p = stage.querySelector('.device-p'), l = stage.querySelector('.device-p2');
     stage.addEventListener('pointermove', function (e) {
       var r = stage.getBoundingClientRect();
       var x = (e.clientX - r.left) / r.width - 0.5;
       var y = (e.clientY - r.top) / r.height - 0.5;
       p.style.transform = 'rotate(' + (3 - x * 3) + 'deg) translate(' + (x * 10) + 'px,' + (y * 8) + 'px)';
-      l.style.transform = 'rotate(' + (-4 - x * 2) + 'deg) translate(' + (x * -14) + 'px,' + (y * -6) + 'px)';
+      l.style.transform = 'rotate(' + (-5 - x * 2) + 'deg) translate(' + (x * -14) + 'px,' + (y * -6) + 'px)';
     });
     stage.addEventListener('pointerleave', function () { p.style.transform = ''; l.style.transform = ''; });
   }

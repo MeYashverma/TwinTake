@@ -1,8 +1,8 @@
 # Horizon Lock — technical design (Iteration 25, Priority 1)
 
-**Status:** geometry + mode model **[implemented+tested]** (unit-tested, 309 domain tests green locally + CI);
-sensor→render integration **[implemented, needs device]** (compiled on CI; behavior on the CPH2731 unverified).
-No physical-device verification is claimed yet.
+**Status:** geometry + mode model **[implemented+tested]** (unit-tested; full suite **346** green locally + CI,
+shipped in v1.3.0); sensor→render integration **[implemented, needs device]** (compiled on CI; behavior on the
+CPH2731 unverified). No physical-device verification is claimed yet.
 
 ## What it is
 A dedicated stabilization mode that keeps the recorded horizon **level through a full 360° device rotation**

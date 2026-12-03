@@ -6,7 +6,7 @@
 
 **One take. Two files.** A professional, open-source Android camera that records
 **Portrait (9:16)** and **Landscape (16:9)** video *simultaneously* — each from the whole sensor,
-not a crop of the other. Photo mode, a designed landscape HUD, pro stabilization, and real manual controls.
+not a crop of the other. Photo mode, Horizon Lock, multi-frame zoom enhancement, and real manual controls.
 
 [![Build & Test](https://github.com/MeYashverma/TwinTake/actions/workflows/build.yml/badge.svg)](https://github.com/MeYashverma/TwinTake/actions/workflows/build.yml)
 [![Release](https://img.shields.io/github/v/release/MeYashverma/TwinTake?color=E5484D&label=release)](https://github.com/MeYashverma/TwinTake/releases/latest)
@@ -22,28 +22,13 @@ Kotlin · Jetpack Compose (Material 3, dark-first) · Camera2 · OpenGL ES 3.0 �
 
 ---
 
-## What’s new in v1.2.0
+## What’s new in v1.3.0
 
-- **Landscape HUD** — rotate the phone and the whole interface re-flows into a designed wide layout:
-  left context rail, maximized viewfinder, right control rail. Works in both landscape directions and on
-  foldables/tablets. Rotation **never reopens the camera**.
-- **Photo mode** — one shutter yields a Portrait 9:16 **and** a Landscape 16:9 still from the *same*
-  full-resolution sensor frame. JPEG, HEIC (native or real software HEIF), Ultra HDR, and genuine RAW/DNG —
-  each probed independently, never faked.
-- **Auto rotation, fixed** — devices that bake sensor rotation into the SurfaceTexture transform now stay
-  upright in every orientation with the offset left on **Auto**. The invariant
-  `baked sensor rotation + shader rotation == desired upright` is unit-tested for rear (90°) and front (270°)
-  sensors across all four uprights.
-- **Isotropic horizon roll** — the horizon lock uses the gravity projection (not a gimbal-degenerate Euler
-  angle) applied as a screen-space isotropic rotation, so a square stays a square at any tilt
-  (proven anisotropy 1.00000 vs the old 1.16 at 15°).
-
-## Iteration 25 — in development (not yet released)
-
-Engineered camera improvements, built on the existing architecture (no rewrite). The pure logic is
-unit-tested locally and on CI (**346 tests**); the framework/Compose integration compiles on CI. **On-device
-behavior on the OPPO K13 Turbo Pro (CPH2731) is not yet verified** — each item is labeled honestly below and
-in [`docs/AUDIT-25.md`](docs/AUDIT-25.md). No release is published from this work without explicit permission.
+Three engineered camera upgrades, built on the existing architecture (no rewrite), shipped in the signed
+**v1.3.0** APK. The pure logic is unit-tested locally and on CI (**346 tests**); the framework/Compose
+integration compiles on CI. Camera/GL behavior is device-dependent, so each item is labeled honestly below and
+in [`docs/AUDIT-25.md`](docs/AUDIT-25.md) — we distinguish what is **implemented + tested** from what still
+**needs on-device confirmation** rather than overclaim.
 
 > **Revision after on-device feedback:** the auto-rotation was **removed** — the camera is now **locked to
 > portrait** (no spinning icons, no landscape reflow). And the zoom enhancement was **overhauled**: the burst
@@ -63,7 +48,21 @@ in [`docs/AUDIT-25.md`](docs/AUDIT-25.md). No release is published from this wor
   multi-frame super-resolution, the Pixel Super Res Zoom approach) with anti-ghosting, then a multi-scale
   sharpen + clarity stage makes that detail visible — **not** neural hallucination, no model download, no cloud.
   The full-resolution original is always preserved with EXIF; processing is cancellable and falls back gracefully.
-  See [`docs/AI-IMAGING.md`](docs/AI-IMAGING.md).
+  In **Auto**, enhancement engages only when the cropped region still fits the working resolution (roughly
+  ≥3× on a 4096-px sensor); below that it is a no-op by design. See [`docs/AI-IMAGING.md`](docs/AI-IMAGING.md).
+
+### Earlier — v1.2.0
+
+- **Photo mode** — one shutter yields a Portrait 9:16 **and** a Landscape 16:9 still from the *same*
+  full-resolution sensor frame. JPEG, HEIC (native or real software HEIF), Ultra HDR, and genuine RAW/DNG —
+  each probed independently, never faked.
+- **Upright preview, fixed** — devices that bake sensor rotation into the SurfaceTexture transform stay
+  upright with the offset left on **Auto**. The invariant
+  `baked sensor rotation + shader rotation == desired upright` is unit-tested for rear (90°) and front (270°)
+  sensors across all four uprights.
+- **Isotropic horizon roll** — the horizon lock uses the gravity projection (not a gimbal-degenerate Euler
+  angle) applied as a screen-space isotropic rotation, so a square stays a square at any tilt
+  (proven anisotropy 1.00000 vs the old 1.16 at 15°).
 
 Research, the OEM comparison matrix (Samsung / vivo / Pixel / Xiaomi / OPPO), and the audit are in
 [`docs/ITER25-RESEARCH.md`](docs/ITER25-RESEARCH.md) and [`docs/AUDIT-25.md`](docs/AUDIT-25.md).
@@ -71,17 +70,14 @@ Research, the OEM comparison matrix (Samsung / vivo / Pixel / Xiaomi / OPPO), an
 ## Screens
 
 <p align="center">
-  <img src="website/assets/screens/main.jpg" width="23%" alt="Viewfinder: 9:16 main with a 16:9 PiP mini">
+  <img src="website/assets/screens/main.jpg" width="23%" alt="Viewfinder: 9:16 main with a 16:9 PiP mini and the Horizon Lock badge">
   <img src="website/assets/screens/photo.jpg" width="23%" alt="Photo mode: white shutter, quick settings, dual-aspect chips">
+  <img src="website/assets/screens/enhance.jpg" width="23%" alt="Zoom enhancement: Off / Auto / Enhanced selector at 5x">
   <img src="website/assets/screens/manual.jpg" width="23%" alt="Manual controls: ISO dial ruler">
+</p>
+
+<p align="center">
   <img src="website/assets/screens/styles.jpg" width="23%" alt="Photographic Styles: tone pad and presets">
-</p>
-
-<p align="center">
-  <img src="website/assets/screens/landscape.jpg" width="62%" alt="Landscape HUD: side rails and a maximized viewfinder">
-</p>
-
-<p align="center">
   <img src="website/assets/screens/recording.jpg" width="23%" alt="Recording: timer, audio meter, stop">
   <img src="website/assets/screens/zoom.jpg" width="23%" alt="Zoom: arc ruler with presets">
   <img src="website/assets/screens/review.jpg" width="23%" alt="Review and trim: both takes side by side">
@@ -111,9 +107,9 @@ the **full 4:3 sensor frame** and derives each output independently:
 - **0.5–100× zoom** — curved haptic dial + pinch + presets, hardware lens switching + digital crop,
   wide-angle guide map past 15×, zoom-lock stabilization at 50×+.
 - **Stabilization** — hardware OIS / video-EIS first, then opt-in gyro-assisted software EIS. A dedicated
-  **Off / Standard / Horizon Lock** selector adds full-360° horizon leveling with a dynamic crop (Iteration 25,
-  in development). True 1:1 proportions hold under warp — no black corners.
-- **Zoom enhancement** *(Iteration 25, in development)* — honest Off / Auto / Enhanced multi-frame
+  **Off / Standard / Horizon Lock** selector adds full-360° horizon leveling with a dynamic crop (v1.3.0).
+  True 1:1 proportions hold under warp — no black corners.
+- **Zoom enhancement** *(v1.3.0)* — honest Off / Auto / Enhanced multi-frame
   super-resolution at high zoom: real recovered detail + denoise, original always kept, no hallucinated texture.
 - **Pro manual controls** — EV, white-balance Temp & Tint, ISO, Shutter, cinematic Blur on responsive dials.
 - **First-class focus** — continuous AF + tap-to-focus with a focus ring, long-press AE/AF lock, and manual
@@ -173,7 +169,7 @@ cd tools/screens && npm install && npm run render   # needs ImageMagick for the 
 | `.../gl` | OpenGL ES renderer (EGL, shaders, warp, cover-clip, rotation) |
 | `.../record` | MediaCodec encoders + MediaMuxer + audio capture |
 | `.../photo` | Photo capture pipeline (EXIF normalize, upright crop, HEIF/DNG encode) |
-| `.../ui` | Jetpack Compose screens & components (portrait + landscape HUD) |
+| `.../ui` | Jetpack Compose screens & components (portrait-locked HUD) |
 | `website/` | GitHub Pages marketing site |
 | `tools/screens/` | Faithful screenshot renderer (Compose HUD → SVG → PNG) |
 | `docs/` | Research, architecture, testing, per-iteration audits |
@@ -184,23 +180,33 @@ cd tools/screens && npm install && npm run render   # needs ImageMagick for the 
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — pipeline, module map, fallbacks, limitations.
 - [`docs/TESTING.md`](docs/TESTING.md) — automated + on-device verification checklist.
 - [`docs/PHOTO-MODE.md`](docs/PHOTO-MODE.md) · [`docs/PHOTO-ARCHITECTURE.md`](docs/PHOTO-ARCHITECTURE.md) — photo pipeline.
+- [`docs/HORIZON-LOCK.md`](docs/HORIZON-LOCK.md) — full-360° horizon leveling, dynamic crop geometry and cost.
+- [`docs/AI-IMAGING.md`](docs/AI-IMAGING.md) — honest multi-frame zoom enhancement (classical SR, no hallucination).
+- [`docs/ORIENTATION-UX.md`](docs/ORIENTATION-UX.md) — portrait-locked UI and the upright-preview invariant.
+- [`docs/AUDIT-25.md`](docs/AUDIT-25.md) · [`docs/ITER25-RESEARCH.md`](docs/ITER25-RESEARCH.md) — Iteration 25 audit + OEM research.
 - [`docs/AUDIT-20.md`](docs/AUDIT-20.md) — video iteration audit.
 - [`docs/AUDIT-ORIENTATION-01.md`](docs/AUDIT-ORIENTATION-01.md) — Iteration 24 orientation/geometry/adaptive-UI audit
   (incl. §2.8, the baked-sensor-transform rotation fix).
 
 ## Status & honest limitations
 
-Complete implementation; domain logic is unit-tested (**298 tests**) and framework code is compile-verified on
+Complete implementation; domain logic is unit-tested (**346 tests**) and framework code is compile-verified on
 CI. Camera/GL behavior requires on-device confirmation — CI cannot exercise a real camera. Known limitations
-(radial blur ≠ depth blur, sharpen ≠ true super-resolution, no MP4 crash-finalize) are documented in
+(radial blur ≠ depth blur, classical multi-frame SR ≠ neural detail, no MP4 crash-finalize) are documented in
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
+**Shipped in v1.3.0 (Iteration 25):** Full Horizon Lock (Off / Standard / Horizon Lock, full-360° gravity-referenced
+leveling with an exact dynamic crop), a portrait-locked UI (auto-rotation removed by request), and honest
+multi-frame zoom enhancement (full-sensor burst → classical subpixel super-resolution → multi-scale sharpen +
+clarity, original always kept). The core is CI-verified (build + **346 tests**); on-device capture quality and
+calibration on the OPPO K13 Turbo Pro are pending **[needs device]**. See [`docs/AUDIT-25.md`](docs/AUDIT-25.md),
+[`docs/HORIZON-LOCK.md`](docs/HORIZON-LOCK.md), [`docs/AI-IMAGING.md`](docs/AI-IMAGING.md),
+[`docs/ORIENTATION-UX.md`](docs/ORIENTATION-UX.md).
+
 **Shipped in v1.2.0 (Iterations 22–24):** Photo mode (dual-aspect stills, HEIC/Ultra HDR/DNG, dynamic zoom
-guide map, smooth zoom, separate Photo/Video state, reversible PiP) and the orientation/adaptive-UI work
-(isotropic horizon roll, single gravity-referenced device rotation, upright hysteresis, designed landscape
-HUD, baked-ST Auto-rotation fix). The core is CI-verified (build + 298 tests); on-device capture and
-calibration on the OPPO K13 Turbo Pro are pending **[needs device]**. Burst / Bracketing / Night remain
-honestly gated. See [`docs/AUDIT-PHOTO-02.md`](docs/AUDIT-PHOTO-02.md),
+guide map, smooth zoom, separate Photo/Video state, reversible PiP) and the orientation/geometry work
+(isotropic horizon roll, single gravity-referenced device rotation, upright hysteresis, baked-ST Auto-rotation
+fix). Burst / Bracketing / Night remain honestly gated. See [`docs/AUDIT-PHOTO-02.md`](docs/AUDIT-PHOTO-02.md),
 [`docs/ITER23-RESEARCH.md`](docs/ITER23-RESEARCH.md), [`docs/ITER24-RESEARCH.md`](docs/ITER24-RESEARCH.md).
 
 ## License

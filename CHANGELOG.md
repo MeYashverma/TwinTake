@@ -3,11 +3,12 @@
 All notable changes to TwinTake. Dates are UTC. The format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions follow semantic versioning.
 
-## [Unreleased] — Iteration 25 (in development, not released)
+## [1.3.0] — 2026-12-01
 
-Engineered camera improvements on the existing architecture. Pure logic unit-tested locally + CI
-(**346 tests**); framework/Compose compiled on CI. **On-device behavior on the OPPO K13 Turbo Pro (CPH2731)
-is not yet verified** — labeled honestly per item. No release published without explicit permission.
+Engineered camera improvements on the existing architecture, shipped in the signed v1.3.0 APK (versionCode 4).
+Pure logic unit-tested locally + CI (**346 tests**); framework/Compose compiled on CI. Camera/GL behavior is
+device-dependent — **on-device quality on the OPPO K13 Turbo Pro (CPH2731) is still to be confirmed**, labeled
+honestly per item rather than overclaimed.
 
 > **Revised after on-device feedback:** auto-rotation was **removed** (camera locked to portrait) and the zoom
 > enhancement was **overhauled** (full-sensor burst capture + a stronger honest detail stage). See *Removed*

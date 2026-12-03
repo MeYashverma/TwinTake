@@ -458,7 +458,7 @@ ExifTool / MediaInfo. The capability report is at **Settings → Developer → C
 
 ## Iteration 24 device checklist — orientation, geometry & adaptive UI (all [needs device])
 
-> No device/emulator in this sandbox. **Green CI (298 tests) is NOT acceptance** for camera/GL behavior.
+> No device/emulator in this sandbox. **Green CI (346 tests) is NOT acceptance** for camera/GL behavior.
 > Full procedures + the isotropy proof are in [`AUDIT-ORIENTATION-01.md`](AUDIT-ORIENTATION-01.md). Verify
 > the **saved photo and encoded video**, not just the preview. Target: OPPO CPH2731, Android 16.
 
@@ -522,3 +522,7 @@ screenshots in `AUDIT-25.md` only after measuring.
 - Verify the full-res original is preserved with EXIF; measure burst latency, processing time, peak RAM,
   thermal/battery; confirm cancellation + graceful fallback; test JPEG/HEIC/Ultra HDR/RAW gating (burst only
   for JPEG, rear, crop fits budget). Moving subjects must be skipped or kept as original (no ghosting).
+- Confirm the burst captures the **full sensor** (not a HAL-zoomed JPEG) and the zoom is a software crop — this
+  is what gives MFSR real detail. **Auto gate:** enhancement engages only when the cropped region fits the
+  ≤1400px working budget (≈≥3× on a 4096-px sensor); at 1.5–2.9× Auto is a deliberate no-op, so compare at 5×+
+  where the gain is expected. Enhanced forces the detail stage regardless.

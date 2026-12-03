@@ -107,9 +107,10 @@ Classical **multi-frame SR** as the honest core: burst → base-frame selection 
 → robustness rejection (anti-ghosting) → edge-aware weighted merge → restrained sharpen, preserve color/EXIF,
 keep the original. Off / Auto / Enhanced control. Post-capture first (no preview/recording burden).
 
-### Phase E/F — Optimization, device validation, docs, PR [planned]
-Measure on CPH2731; update AUDIT-25 / HORIZON-LOCK / AI-IMAGING / ORIENTATION-UX, README, website; open PR.
-**No merge / no release without explicit permission.**
+### Phase E/F — Optimization, device validation, docs, release [done, device validation pending]
+Docs (AUDIT-25 / HORIZON-LOCK / AI-IMAGING / ORIENTATION-UX), README and website updated; PR #4 merged to `main`
+and shipped as the signed **v1.3.0** APK with explicit user authorization. On-device measurement on the CPH2731
+remains **[needs device]** — the release does not claim device-verified zoom quality.
 
 ## 5. Model / algorithm selection rationale (Priority 3)
 - **Chosen: classical multi-frame SR** (align + robust merge). Reasons: recovers *measured* subpixel information

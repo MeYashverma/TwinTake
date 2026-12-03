@@ -301,21 +301,28 @@ Full detail: `ITER25-RESEARCH.md`, `AUDIT-25.md`, `HORIZON-LOCK.md`, `AI-IMAGING
   the rotated upright image. Shared by preview AND both encoders (WYSIWYG); no black corners, no stretch.
   Verified crop: 4:3→16:9 worst ≈1.53× at ~60°, 4:3→9:16 ≈1.10×; coverage proven at every angle. Legacy
   `horizonLock=true` migrates to Standard (it was only small-angle leveling). Persistent TopBar mode badge.
-- **Orientation-aware controls (`domain/UiOrientation.kt`, `ui/components/Hud.kt`, `ui/camera/CameraScreen.kt`)**:
-  reuses the Iter-24 adaptive layout + hysteresis; adds **per-control icon rotation**. `LocalIconRotation`
+- **Orientation-aware controls — HISTORICAL, removed in the revision (`domain/UiOrientation.kt`,
+  `ui/components/Hud.kt`, `ui/camera/CameraScreen.kt`)**: the original design added per-control icon rotation
+  on the Iter-24 adaptive layout. **Deleted after on-device feedback** (portrait lock); kept here only as a
+  record. `LocalIconRotation`
   (provided from the stabilized `quarterTurns` at the screen root) drives each `HudIconButton` glyph via
   `animateFloatAsState` + `graphicsLayer rotationZ`, accumulating a continuous shortest-path angle
   (`UiOrientation.shortestDelta`). The layout reflows separately; the whole UI is never rotated; click targets
   stay fixed; no camera restart. Five orientation concepts (physical/sensor/preview/UI-layout/recording) stay
   separated. Rotation sign + full coverage **[needs device]**.
-- **Multi-frame SR (`domain/MultiFrameSR.kt`, `domain/EnhanceMode.kt`, `photo/PhotoEnhancer.kt`,
-  `photo/PhotoCaptureEngine.kt`, `camera/CameraEngine.kt`)**: honest Off / Auto / Enhanced zoom enhancement.
-  At high zoom (JPEG, rear, crop fits the ≤1200px working budget) `captureBurst` grabs ≤8 frames;
-  `PhotoEnhancer` uprights/zoom-crops each, picks the sharpest base, aligns (integer + subpixel SAD/parabola on
-  a half-res proxy), motion-gates, then `MultiFrameSR.reconstruct` splats subpixel-offset samples onto a 2×
-  grid with Gaussian M-estimator anti-ghost weights (holes interpolated, never hallucinated), transfers luma
-  onto base colour, restrained unsharp, and encodes via the refactored `PhotoProcessor.processRegion` (gain map
-  preserved). The full-res un-enhanced original is kept with EXIF; cancellable, off-main-thread, graceful
-  fallback. Classical MFSR (Pixel Super Res Zoom approach), **not** neural hallucination; no model/cloud.
+- **Multi-frame SR (`domain/MultiFrameSR.kt`, `domain/EnhanceMode.kt`, `domain/DetailEnhance.kt`,
+  `photo/PhotoEnhancer.kt`, `photo/PhotoCaptureEngine.kt`, `camera/CameraEngine.kt`)**: honest Off / Auto /
+  Enhanced zoom enhancement. At high zoom (JPEG, rear) `applyFullSensorZoom` captures the **full sensor** and
+  the zoom is applied as a software crop (`glScale = 1/totalZoom`), so the burst frames carry genuine subpixel
+  detail (a HAL-zoomed JPEG is already upscaled/soft). `captureBurst` grabs ≤8 frames within the ≤1400px working
+  budget; `PhotoEnhancer` uprights/zoom-crops each, picks the sharpest base, aligns (integer + subpixel
+  SAD/parabola on a half-res proxy), motion-gates, then `MultiFrameSR.reconstruct` splats subpixel-offset samples
+  onto a 2× grid with Gaussian M-estimator anti-ghost weights (holes interpolated, never hallucinated), transfers
+  luma onto base colour, applies a **multi-scale sharpen + mid-tone clarity** stage (`DetailEnhance`, stronger for
+  Enhanced than Auto), and encodes via the refactored `PhotoProcessor.processRegion` (gain map preserved). The
+  full-res un-enhanced original is kept with EXIF; cancellable, off-main-thread, graceful fallback. In **Auto** it
+  engages only when the cropped region fits the working resolution (≈≥3× on a 4096-px sensor); below that it is a
+  no-op by design. Classical MFSR (Pixel Super Res Zoom approach), **not** neural hallucination; no model/cloud.
 - **Tests**: +`HorizonLockTest` (12), `StabilizationModeTest` (6), `MultiFrameSRTest` (13), `EnhanceModeTest` (7),
-  `UiOrientationTest` (6). Domain 335/0 locally; CI **342/342** (298 → 342, +44).
+  `DetailEnhanceTest` (10); −`UiOrientationTest` (6, removed). Domain **339/0** locally; CI **346/346**
+  (339 domain + 7 UI-state).

@@ -8,7 +8,7 @@ const { Resvg } = require('@resvg/resvg-js');
 const OUT = process.argv[2] || path.join(__dirname, 'out');
 fs.mkdirSync(OUT, { recursive: true });
 const FONTS = ['400Regular','500Medium','600SemiBold','700Bold','800ExtraBold']
-  .map(w => path.join(__dirname, 'node_modules/@expo-google-fonts/inter', w, 'Inter_' + w + '.ttf'));
+  .map(w => path.join(__dirname, 'node_modules/@expo-google-fonts/inter', 'Inter_' + w + '.ttf'));
 
 // ---- palette (Theme.kt) ----
 const BLACK='#0A0A0B', ON='#F4F4F2', MUTED='#A3A3A0', RED='#E5484D', AMBER='#F5B84C', GREEN='#7BD88F';
@@ -192,7 +192,7 @@ render('main', W, H,
   img('lake-port',0,0,W,H) +
   `<rect width="${W}" height="${H}" fill="url(#gTop)"/>` +
   statusBar(W) + topIcons(['flash_off','article','timelapse','cameraswitch','palette','settings'],W) +
-  badge(24,84,'4K',true) + badge(98,84,'30',false,'fps') +
+  badge(24,84,'4K',true) + badge(98,84,'30',false,'fps') + badge(210,84,'Horizon',true) +
   projectPill(24,158) +
   corners(24,252,800,1120) +
   pipMini(445,480,345,194,'lake-mini') +
@@ -236,40 +236,13 @@ render('photo', W, H,
   `<linearGradient id="gTop" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0.45"/><stop offset="0.18" stop-color="#000" stop-opacity="0"/><stop offset="0.62" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.55"/></linearGradient>`
 );
 
-// ================= LANDSCAPE (video, wide HUD) =================
-{
-  const LW=1830, LH=824, rail=144, cx=(rail+(LW-rail))/2;
-  const leftIcon = (n,y,fill=ON) => icon(n,72-20,y,40,fill);
-  render('landscape', LW, LH,
-    rect(0,0,LW,LH,0,BLACK) +
-    img('lake-center',rail,0,LW-2*rail,LH) +
-    statusBar(LW) +
-    // left rail: badges + controls + lens chips + project
-    badge(20,64,'4K',true) + badge(20,118,'30',false,'fps') +
-    leftIcon('flash_off',190,MUTED) + leftIcon('article',248) + leftIcon('timelapse',306) +
-    leftIcon('cameraswitch',364) + leftIcon('palette',422) + leftIcon('settings',480) +
-    glass(24,540,96,96,14) + rect(27,543,90,44,10,'#FFFFFF',0.12) +
-    txt(72,572,'Single',{size:21,w:600,anchor:'middle'}) + txt(72,620,'F/B',{size:21,w:600,fill:MUTED,anchor:'middle'}) +
-    glass(10,656,124,48,24) + txt(24,687,'TT_Campaign',{size:17,w:600}) +
-    // center zoom bar
-    storage(cx,584) + zoomPill(cx,616) + arcRuler(cx,706,230) + presetRow(cx,736) +
-    // right rail
-    icon('tune',LW-72-20,64,40,ON) +
-    videoShutter(LW-72,208,false,61) +
-    glass(LW-120,300,96,96,14) + rect(LW-117,303,90,44,10,'#FFFFFF',0) +
-    txt(LW-72,332,'Photo',{size:21,w:600,fill:MUTED,anchor:'middle'}) +
-    rect(LW-117,349,90,44,10,'#FFFFFF',0.14) + txt(LW-72,378,'Video',{size:21,w:600,anchor:'middle'}) +
-    icon('splitscreen',LW-72-20,436,40,ON) + icon('videolib',LW-72-20,496,40,ON) +
-    rect(LW/2-120,LH-22,240,7,4,ON,0.85)
-  );
-}
 
 // ================= RECORDING =================
 render('recording', W, H,
   img('lake-port',0,0,W,H) +
   `<rect width="${W}" height="${H}" fill="url(#gTop)"/>` +
   statusBar(W) + topIcons(['flash_off','article','timelapse','cameraswitch','palette','settings'],W) +
-  badge(24,84,'4K',true) + badge(98,84,'30',false,'fps') +
+  badge(24,84,'4K',true) + badge(98,84,'30',false,'fps') + badge(210,84,'Horizon',true) +
   projectPill(24,158) + recStatus(476,158) +
   corners(24,252,800,1120) +
   pipMini(445,480,345,194,'lake-mini') +
@@ -396,6 +369,32 @@ render('zoom', W, H,
   );
 }
 
+// ================= ENHANCE (photo, zoom-enhancement selector) =================
+render('enhance', W, H,
+  img('lake-zoom',0,0,W,H) +
+  `<rect width="${W}" height="${H}" fill="url(#gTop)"/>` +
+  statusBar(W) + topIcons(['cameraswitch','palette','settings'],W) +
+  badge(24,84,'Max',true) + badge(110,84,'JPEG',false) +
+  projectPill(24,158) +
+  corners(24,252,800,1000) +
+  zoomPill(CX,1060,'5.0x') +
+  // photo-settings glass drawer with the Enhance zoom selector
+  glass(24,1150,776,330,24) +
+  txt(48,1194,'PHOTO SETTINGS',{size:24,w:700,ls:3}) + icon('close',740,1170,32,MUTED) +
+  txt(48,1246,'Enhance zoom',{size:26,w:600}) +
+  rect(48,1268,728,64,32,'#FFFFFF',0.06) +
+  rect(535,1272,237,56,28,AMBER,0.92) +
+  txt(169,1308,'Off',{size:24,w:600,fill:MUTED,anchor:'middle'}) +
+  txt(411,1308,'Auto',{size:24,w:600,fill:MUTED,anchor:'middle'}) +
+  txt(653,1308,'Enhanced',{size:24,w:700,fill:'#101014',anchor:'middle'}) +
+  txt(48,1372,'Merges a full-sensor burst to recover real detail at high zoom.',{size:22,w:500,fill:MUTED}) +
+  txt(48,1404,'Not AI-invented texture. The original is always kept.',{size:22,w:500,fill:MUTED}) +
+  txt(48,1448,'Resolution Max  ·  Format JPEG  ·  cancellable',{size:20,w:500,fill:MUTED,op:0.8}) +
+  icon('tune',53,1530,44,ON) + photoShutter(CX,1552) +
+  modeSelector(CX,1668,'Photo') + gesture(W,H),
+  `<linearGradient id="gTop" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0.45"/><stop offset="0.18" stop-color="#000" stop-opacity="0"/><stop offset="0.62" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.55"/></linearGradient>`
+);
+
 // ================= README banner + OG =================
 function brandMark(x,y,s){
   return `<g transform="translate(${x},${y}) scale(${s})">
@@ -419,13 +418,13 @@ function promo(name,W,H){
     <circle cx="${330*s}" cy="${81*s}" r="${16*s}" fill="none" stroke="${ON}" stroke-width="${3*s}"/><circle cx="${330*s}" cy="${81*s}" r="${11*s}" fill="${RED}"/>
   </g>`;
   const chip=(x,y,label)=>{const w=label.length*13*s+36*s;return rect(x,y,w,44*s,22*s,'#FFFFFF',0.07)+`<rect x="${x+1}" y="${y+1}" width="${w-2}" height="${44*s-2}" rx="${21*s}" fill="none" stroke="#FFF" stroke-opacity="0.18" stroke-width="1.5"/>`+txt(x+w/2,y+29*s,label,{size:22*s,w:600,fill:AMBER,anchor:'middle'});};
-  let cx0=64*s; const chips=['9:16 + 16:9','4K HEVC','Photo + Video'].map(c=>{const r=chip(cx0,H-110*s,c);cx0+=c.length*13*s+36*s+14*s;return r;}).join('');
+  let cx0=64*s; const chips=['9:16 + 16:9','4K HEVC','Horizon Lock'].map(c=>{const r=chip(cx0,H-110*s,c);cx0+=c.length*13*s+36*s+14*s;return r;}).join('');
   render(name,W,H,
     rect(0,0,W,H,0,BLACK) + rect(0,0,W,H,0,'url(#glowA)') + rect(0,0,W,H,0,'url(#glowR)') +
     brandMark(64*s,56*s,0.9*s) +
     txt(64*s+130*s,56*s+66*s,'TwinTake',{size:76*s,w:800}) +
     txt(64*s,56*s+150*s,'One take. Two files.',{size:44*s,w:600,fill:MUTED}) +
-    txt(64*s,56*s+208*s,'Dual-format camera. Every frame upright.',{size:26*s,w:500,fill:MUTED,op:0.8}) +
+    txt(64*s,56*s+208*s,'Dual-format · Horizon Lock · zoom enhancement.',{size:26*s,w:500,fill:MUTED,op:0.8}) +
     chips + phoneL + phoneP
   );
 }
